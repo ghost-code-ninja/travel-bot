@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 import chromadb
 import httpx
 import uvicorn
+from amadeus import Client, ResponseError
 from chromadb.utils import embedding_functions
 from dotenv import load_dotenv
 from fastapi import (FastAPI, HTTPException, Request, WebSocket,
@@ -32,6 +33,10 @@ from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 from openai import OpenAI
 from pydantic import BaseModel, Field
+
+# Memory optimization imports
+import psutil
+import gc
 
 from travel_knowledge_data import travel_knowledge
 
@@ -70,16 +75,19 @@ openai_tts_client = OpenAI(
     api_key=os.getenv("OPENAI_API_KEY")
 )
 
-# ChromaDB Setup for Vector Storage
+# ChromaDB Setup for Vector Storage with memory optimization
 # Use environment variable for ChromaDB path or default to local directory
 chroma_db_path = os.getenv("CHROMA_DB_PATH", "./chroma_db")
 chroma_client = chromadb.PersistentClient(path=chroma_db_path)
 
-# Initialize OpenAI embedding function for ChromaDB
+# Initialize OpenAI embedding function for ChromaDB with memory optimization
 openai_ef = embedding_functions.OpenAIEmbeddingFunction(
     api_key=os.getenv("OPENAI_API_KEY"),
     model_name="text-embedding-3-small"
 )
+
+# Memory optimization: Limit ChromaDB cache size
+os.environ["CHROMA_CACHE_SIZE"] = os.getenv("CHROMA_CACHE_SIZE", "50")  # Limit to 50 items
 
 # Create or get collections
 try:
@@ -305,7 +313,7 @@ async def search_hotels(destination: str, check_in: str, check_out: str, guests:
 
 @tool
 async def search_flights(origin: str, destination: str, departure_date: str, return_date: Optional[str] = None) -> str:
-    """Search for flights between two cities with departure and optional return dates.
+    """Search for flights between two cities with departure and optional return dates using Amadeus Python library.
     
     Args:
         origin: Origin city or airport (required - where you're flying FROM)
@@ -313,222 +321,253 @@ async def search_flights(origin: str, destination: str, departure_date: str, ret
         departure_date: Departure date in YYYY-MM-DD format
         return_date: Return date in YYYY-MM-DD format (optional for round trip)
     """
+    # Validate required parameters
+    if not origin or not origin.strip():
+        raise ValueError("Origin city/airport is required for flight search. Please specify where you want to fly FROM (origin city or airport). Example: 'Search flights from New York to Paris on 2025-07-25'")
+    
+    if not destination or not destination.strip():
+        raise ValueError("Destination city/airport is required for flight search. Please specify where you want to fly TO (destination city or airport). Example: 'Search flights from New York to Paris on 2025-07-25'")
+    
+    if not departure_date or not departure_date.strip():
+        raise ValueError("Departure date is required for flight search. Please specify when you want to depart. Use format YYYY-MM-DD, like '2025-07-25'")
+    
+    # Validate departure date format
     try:
-        # Validate required parameters
-        if not origin or not origin.strip():
-            return json.dumps({
-                "error": "Origin city/airport is required for flight search",
-                "message": "Please specify where you want to fly FROM (origin city or airport)",
-                "example": "For example: 'Search flights from New York to Paris on 2025-07-25'",
-                "required_info": {
-                    "origin": "City or airport code (e.g., 'New York', 'NYC', 'JFK')",
-                    "destination": destination,
-                    "departure_date": departure_date,
-                    "return_date": return_date
-                }
-            })
+        departure_date_obj = datetime.strptime(departure_date, "%Y-%m-%d").date()
+        current_date = datetime.now(timezone.utc).date()
         
-        if not destination or not destination.strip():
-            return json.dumps({
-                "error": "Destination city/airport is required for flight search",
-                "message": "Please specify where you want to fly TO (destination city or airport)",
-                "example": "For example: 'Search flights from New York to Paris on 2025-07-25'",
-                "required_info": {
-                    "origin": origin,
-                    "destination": "City or airport code (e.g., 'Paris', 'CDG', 'London')",
-                    "departure_date": departure_date,
-                    "return_date": return_date
-                }
-            })
-        
-        if not departure_date or not departure_date.strip():
-            return json.dumps({
-                "error": "Departure date is required for flight search",
-                "message": "Please specify when you want to depart",
-                "example": "Use format YYYY-MM-DD, like '2025-07-25'",
-                "required_info": {
-                    "origin": origin,
-                    "destination": destination,
-                    "departure_date": "Date in YYYY-MM-DD format",
-                    "return_date": return_date
-                }
-            })
-        
-        # Validate departure date format
+        # Auto-correct year if the date is in the past (LLM may infer a stale year)
+        if departure_date_obj < current_date:
+            corrected = departure_date_obj.replace(year=current_date.year)
+            if corrected < current_date:
+                corrected = departure_date_obj.replace(year=current_date.year + 1)
+            departure_date = corrected.strftime("%Y-%m-%d")
+            departure_date_obj = corrected
+            
+    except ValueError as e:
+        raise ValueError(f"Invalid departure date format: {departure_date}. Please use YYYY-MM-DD format for the departure date. Example: '2025-07-25' for July 25, 2025")
+    
+    # Validate return date if provided
+    if return_date:
         try:
-            departure_date_obj = datetime.strptime(departure_date, "%Y-%m-%d").date()
-            current_date = datetime.now(timezone.utc).date()
+            return_date_obj = datetime.strptime(return_date, "%Y-%m-%d").date()
             
-            # Auto-correct year if the date is in the past (LLM may infer a stale year)
-            if departure_date_obj < current_date:
-                corrected = departure_date_obj.replace(year=current_date.year)
-                if corrected < current_date:
-                    corrected = departure_date_obj.replace(year=current_date.year + 1)
-                departure_date = corrected.strftime("%Y-%m-%d")
-                departure_date_obj = corrected
+            # Auto-correct year for return date as well
+            if return_date_obj < current_date:
+                corrected_ret = return_date_obj.replace(year=current_date.year)
+                if corrected_ret < current_date:
+                    corrected_ret = return_date_obj.replace(year=current_date.year + 1)
+                return_date = corrected_ret.strftime("%Y-%m-%d")
+                return_date_obj = corrected_ret
+            
+            # Check if return date is before departure date
+            if return_date_obj <= departure_date_obj:
+                raise ValueError(f"Return date {return_date} must be after departure date {departure_date}. Return date should be later than departure date")
                 
-        except ValueError:
-            return json.dumps({
-                "error": f"Invalid departure date format: {departure_date}",
-                "message": "Please use YYYY-MM-DD format for the departure date",
-                "example": "Example: '2025-07-25' for July 25, 2025"
-            })
+        except ValueError as e:
+            raise ValueError(f"Invalid return date format: {return_date}. Please use YYYY-MM-DD format for the return date. Example: '2025-08-01' for August 1, 2025")
+    
+    amadeus_key = os.getenv("AMADEUS_API_KEY")
+    amadeus_secret = os.getenv("AMADEUS_API_SECRET")
+    
+    if not amadeus_key or not amadeus_secret:
+        raise ValueError("Amadeus API credentials not configured. Please set AMADEUS_API_KEY and AMADEUS_API_SECRET environment variables.")
+    
+    # Initialize Amadeus client
+    amadeus = Client(
+        client_id=amadeus_key,
+        client_secret=amadeus_secret
+    )
+    
+    # Helper function to get airport code from city name
+    def get_airport_code(city_name: str) -> str:
+        """Convert city name to airport code with common city mappings"""
+        # Common city to airport code mappings
+        city_mappings = {
+            # Vietnam
+            "ho chi minh city": "SGN",
+            "hcmc": "SGN", 
+            "saigon": "SGN",
+            "hanoi": "HAN",
+            "da nang": "DAD",
+            "hue": "HUI",
+            "nha trang": "CXR",
+            "dalat": "DLI",
+            "can tho": "VCA",
+            "vung tau": "VCS",
+            
+            # Major international cities
+            "new york": "JFK",
+            "ny": "JFK",
+            "los angeles": "LAX",
+            "la": "LAX",
+            "london": "LHR",
+            "paris": "CDG",
+            "tokyo": "HND",
+            "shanghai": "PVG",
+            "beijing": "PEK",
+            "bangkok": "BKK",
+            "singapore": "SIN",
+            "seoul": "ICN",
+            "dubai": "DXB",
+            "sydney": "SYD",
+            "melbourne": "MEL",
+            "toronto": "YYZ",
+            "vancouver": "YVR",
+            "mumbai": "BOM",
+            "delhi": "DEL",
+            "moscow": "SVO",
+            "berlin": "BER",
+            "madrid": "MAD",
+            "rome": "FCO",
+            "amsterdam": "AMS",
+            "zurich": "ZRH",
+            "frankfurt": "FRA",
+            "chicago": "ORD",
+            "san francisco": "SFO",
+            "boston": "BOS",
+            "washington dc": "IAD",
+            "dallas": "DFW",
+            "miami": "MIA",
+            "atlanta": "ATL",
+            "las vegas": "LAS",
+            "orlando": "MCO",
+            "houston": "IAH",
+            "philadelphia": "PHL",
+            "phoenix": "PHX",
+            "seattle": "SEA",
+            "denver": "DEN",
+            "minneapolis": "MSP",
+            "portland": "PDX",
+            "salt lake city": "SLC",
+            "honolulu": "HNL",
+            "anchorage": "ANC",
+            "guam": "GUM",
+            "saipan": "SPN"
+        }
         
-        # Validate return date if provided
-        if return_date:
-            try:
-                return_date_obj = datetime.strptime(return_date, "%Y-%m-%d").date()
-                
-                # Auto-correct year for return date as well
-                if return_date_obj < current_date:
-                    corrected_ret = return_date_obj.replace(year=current_date.year)
-                    if corrected_ret < current_date:
-                        corrected_ret = return_date_obj.replace(year=current_date.year + 1)
-                    return_date = corrected_ret.strftime("%Y-%m-%d")
-                    return_date_obj = corrected_ret
-                
-                # Check if return date is before departure date
-                if return_date_obj <= departure_date_obj:
-                    return json.dumps({
-                        "error": f"Return date {return_date} must be after departure date {departure_date}",
-                        "message": "Return date should be later than departure date",
-                        "departure_date": departure_date,
-                        "return_date": return_date
-                    })
-                    
-            except ValueError:
-                return json.dumps({
-                    "error": f"Invalid return date format: {return_date}",
-                    "message": "Please use YYYY-MM-DD format for the return date",
-                    "example": "Example: '2025-08-01' for August 1, 2025"
-                })
+        # Clean and normalize city name
+        normalized_city = city_name.lower().strip()
         
-        amadeus_key = os.getenv("AMADEUS_API_KEY")
-        amadeus_secret = os.getenv("AMADEUS_API_SECRET")
+        # Check if it's already an airport code (3 letters)
+        if len(normalized_city) == 3 and normalized_city.isalpha():
+            return normalized_city.upper()
         
-        if not amadeus_key or not amadeus_secret:
-            return await _mock_flight_search(origin, destination, departure_date, return_date)
+        # Check city mappings
+        if normalized_city in city_mappings:
+            return city_mappings[normalized_city]
         
-        async with httpx.AsyncClient() as client:
-            # Get access token
-            token_url = "https://test.api.amadeus.com/v1/security/oauth2/token"
-            token_data = {
-                "grant_type": "client_credentials",
-                "client_id": amadeus_key,
-                "client_secret": amadeus_secret
-            }
-            token_headers = {"Content-Type": "application/x-www-form-urlencoded"}
-            
-            token_response = await client.post(token_url, data=token_data, headers=token_headers)
-            
-            if token_response.status_code != 200:
-                return await _mock_flight_search(origin, destination, departure_date, return_date)
-            
-            token_info = token_response.json()
-            access_token = token_info.get("access_token")
-            
-            if not access_token:
-                return await _mock_flight_search(origin, destination, departure_date, return_date)
-            
-            # Search flights
-            flights_url = "https://test.api.amadeus.com/v2/shopping/flight-offers"
-            flights_params = {
-                "originLocationCode": origin[:3].upper(),
-                "destinationLocationCode": destination[:3].upper(),
-                "departureDate": departure_date,
-                "adults": "1",
-                "max": "5"
-            }
-            
-            if return_date:
-                flights_params["returnDate"] = return_date
-            
-            flights_headers = {"Authorization": f"Bearer {access_token}"}
-            
-            flights_response = await client.get(flights_url, params=flights_params, headers=flights_headers)
-            
-            if flights_response.status_code != 200:
-                return await _mock_flight_search(origin, destination, departure_date, return_date)
-            
-            flights_data = flights_response.json()
-            
-            # Parse flight results
-            outbound_flights = []
-            return_flights = []
-            
-            for offer in flights_data.get("data", [])[:3]:
-                itineraries = offer.get("itineraries", [])
-                
-                if len(itineraries) > 0:
-                    outbound = itineraries[0]
-                    segments = outbound.get("segments", [])
-                    
-                    if segments:
-                        first_segment = segments[0]
-                        last_segment = segments[-1]
-                        
-                        flight_info = {
-                            "airline": first_segment.get("carrierCode", "Unknown"),
-                            "flight_number": f"{first_segment.get('carrierCode', 'XX')}{first_segment.get('number', '000')}",
-                            "departure_time": first_segment.get("departure", {}).get("at", "")[-8:-3],
-                            "arrival_time": last_segment.get("arrival", {}).get("at", "")[-8:-3],
-                            "price": float(offer.get("price", {}).get("total", "0")),
-                            "duration": outbound.get("duration", ""),
-                            "stops": len(segments) - 1
-                        }
-                        outbound_flights.append(flight_info)
-                
-                if len(itineraries) > 1:
-                    return_flight = itineraries[1]
-                    segments = return_flight.get("segments", [])
-                    
-                    if segments:
-                        first_segment = segments[0]
-                        last_segment = segments[-1]
-                        
-                        flight_info = {
-                            "airline": first_segment.get("carrierCode", "Unknown"),
-                            "flight_number": f"{first_segment.get('carrierCode', 'XX')}{first_segment.get('number', '000')}",
-                            "departure_time": first_segment.get("departure", {}).get("at", "")[-8:-3],
-                            "arrival_time": last_segment.get("arrival", {}).get("at", "")[-8:-3],
-                            "price": float(offer.get("price", {}).get("total", "0")),
-                            "duration": return_flight.get("duration", ""),
-                            "stops": len(segments) - 1
-                        }
-                        return_flights.append(flight_info)
-            
-            result = {
-                "origin": origin,
-                "destination": destination,
-                "departure_date": departure_date,
-                "outbound_flights": outbound_flights,
-                "booking_links": {
-                    "expedia": f"https://www.expedia.com/Flights-Search?trip=oneway&leg1=from:{origin.replace(' ', '+')},to:{destination.replace(' ', '+')},departure:{departure_date}",
-                    "kayak": f"https://www.kayak.com/flights/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}",
-                    "google_flights": f"https://www.google.com/travel/flights?q=Flights%20from%20{origin.replace(' ', '%20')}%20to%20{destination.replace(' ', '%20')}%20on%20{departure_date}",
-                    "skyscanner": f"https://www.skyscanner.com/transport/flights/{origin.replace(' ', '-').lower()}/{destination.replace(' ', '-').lower()}/{departure_date.replace('-', '')}",
-                    "momondo": f"https://www.momondo.com/flight-search/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}"
-                },
-                "booking_note": "Click on any of the booking links above to compare prices and book your preferred flight directly with the airline or travel agency."
-            }
-            
-            if return_date and return_flights:
-                result["return_date"] = return_date
-                result["return_flights"] = return_flights
-                # Update booking links for round trip
-                result["booking_links"] = {
-                    "expedia": f"https://www.expedia.com/Flights-Search?trip=roundtrip&leg1=from:{origin.replace(' ', '+')},to:{destination.replace(' ', '+')},departure:{departure_date}&leg2=from:{destination.replace(' ', '+')},to:{origin.replace(' ', '+')},departure:{return_date}",
-                    "kayak": f"https://www.kayak.com/flights/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}/{return_date}",
-                    "google_flights": f"https://www.google.com/travel/flights?q=Flights%20from%20{origin.replace(' ', '%20')}%20to%20{destination.replace(' ', '%20')}%20on%20{departure_date}%20returning%20{return_date}",
-                    "skyscanner": f"https://www.skyscanner.com/transport/flights/{origin.replace(' ', '-').lower()}/{destination.replace(' ', '-').lower()}/{departure_date.replace('-', '')}/{return_date.replace('-', '')}",
-                    "momondo": f"https://www.momondo.com/flight-search/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}/{return_date}"
-                }
-            
-            return json.dumps(result)
-            
+        # Try partial matches for common patterns
+        for key, code in city_mappings.items():
+            if key in normalized_city or normalized_city in key:
+                return code
+        
+        # Fall back to first 3 letters if no mapping found
+        return city_name[:3].upper().strip()
+    
+    # Get airport codes
+    origin_code = get_airport_code(origin)
+    destination_code = get_airport_code(destination)
+    
+    # Validate airport codes
+    if len(origin_code) != 3 or not origin_code.isalpha():
+        raise ValueError(f"Invalid origin airport code: '{origin_code}'. Please provide a valid city name or airport code. For example: 'Ho Chi Minh City' or 'SGN'")
+    
+    if len(destination_code) != 3 or not destination_code.isalpha():
+        raise ValueError(f"Invalid destination airport code: '{destination_code}'. Please provide a valid city name or airport code. For example: 'Hanoi' or 'HAN'")
+    
+    # Search for flight offers
+    search_params = {
+        "originLocationCode": origin_code,
+        "destinationLocationCode": destination_code,
+        "departureDate": departure_date,
+        "adults": 1,
+        "max": 5
+    }
+    
+    if return_date:
+        search_params["returnDate"] = return_date
+    
+    try:
+        # Use Amadeus Python library to search flights
+        flight_offers = amadeus.shopping.flight_offers_search.get(**search_params)
+    
     except Exception as e:
-        print(f"Flight search error: {e}")
-        return await _mock_flight_search(origin, destination, departure_date, return_date)
+        raise ValueError(f"Flight search failed: {str(e)}. This could be due to invalid airport codes, dates, or API issues. Please check your input and try again.")
+    
+    # Parse flight results
+    outbound_flights = []
+    return_flights = []
+    
+    for offer in flight_offers.data[:3]:
+        itineraries = offer.get("itineraries", [])
+        
+        if len(itineraries) > 0:
+            outbound = itineraries[0]
+            segments = outbound.get("segments", [])
+            
+            if segments:
+                first_segment = segments[0]
+                last_segment = segments[-1]
+                
+                flight_info = {
+                    "airline": first_segment.get("carrierCode", "Unknown"),
+                    "flight_number": f"{first_segment.get('carrierCode', 'XX')}{first_segment.get('number', '000')}",
+                    "departure_time": first_segment.get("departure", {}).get("at", "")[-8:-3],
+                    "arrival_time": last_segment.get("arrival", {}).get("at", "")[-8:-3],
+                    "price": float(offer.get("price", {}).get("total", "0")),
+                    "duration": outbound.get("duration", ""),
+                    "stops": len(segments) - 1
+                }
+                outbound_flights.append(flight_info)
+        
+        if len(itineraries) > 1:
+            return_flight = itineraries[1]
+            segments = return_flight.get("segments", [])
+            
+            if segments:
+                first_segment = segments[0]
+                last_segment = segments[-1]
+                
+                flight_info = {
+                    "airline": first_segment.get("carrierCode", "Unknown"),
+                    "flight_number": f"{first_segment.get('carrierCode', 'XX')}{first_segment.get('number', '000')}",
+                    "departure_time": first_segment.get("departure", {}).get("at", "")[-8:-3],
+                    "arrival_time": last_segment.get("arrival", {}).get("at", "")[-8:-3],
+                    "price": float(offer.get("price", {}).get("total", "0")),
+                    "duration": return_flight.get("duration", ""),
+                    "stops": len(segments) - 1
+                }
+                return_flights.append(flight_info)
+    
+    result = {
+        "origin": origin,
+        "destination": destination,
+        "departure_date": departure_date,
+        "outbound_flights": outbound_flights,
+        "booking_links": {
+            "expedia": f"https://www.expedia.com/Flights-Search?trip=oneway&leg1=from:{origin.replace(' ', '+')},to:{destination.replace(' ', '+')},departure:{departure_date}",
+            "kayak": f"https://www.kayak.com/flights/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}",
+            "google_flights": f"https://www.google.com/travel/flights?q=Flights%20from%20{origin.replace(' ', '%20')}%20to%20{destination.replace(' ', '%20')}%20on%20{departure_date}",
+            "skyscanner": f"https://www.skyscanner.com/transport/flights/{origin.replace(' ', '-').lower()}/{destination.replace(' ', '-').lower()}/{departure_date.replace('-', '')}",
+            "momondo": f"https://www.momondo.com/flight-search/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}"
+        },
+        "booking_note": "Click on any of the booking links above to compare prices and book your preferred flight directly with the airline or travel agency."
+    }
+    
+    if return_date and return_flights:
+        result["return_date"] = return_date
+        result["return_flights"] = return_flights
+        # Update booking links for round trip
+        result["booking_links"] = {
+            "expedia": f"https://www.expedia.com/Flights-Search?trip=roundtrip&leg1=from:{origin.replace(' ', '+')},to:{destination.replace(' ', '+')},departure:{departure_date}&leg2=from:{destination.replace(' ', '+')},to:{origin.replace(' ', '+')},departure:{return_date}",
+            "kayak": f"https://www.kayak.com/flights/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}/{return_date}",
+            "google_flights": f"https://www.google.com/travel/flights?q=Flights%20from%20{origin.replace(' ', '%20')}%20to%20{destination.replace(' ', '%20')}%20on%20{departure_date}%20returning%20{return_date}",
+            "skyscanner": f"https://www.skyscanner.com/transport/flights/{origin.replace(' ', '-').lower()}/{destination.replace(' ', '-').lower()}/{departure_date.replace('-', '')}/{return_date.replace('-', '')}",
+            "momondo": f"https://www.momondo.com/flight-search/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}/{return_date}"
+        }
+    
+    return json.dumps(result)
 
 @tool
 async def get_weather(city: str, date: Optional[str] = None) -> str:
@@ -1294,6 +1333,15 @@ class PersistentMultiUserConversationManager:
                         messages.append(AIMessage(content=msg["content"]))
             self.session_messages[key] = messages
         return self.session_messages[key]
+    
+    def cleanup_old_messages(self, user_id: str, conversation_id: str):
+        """Memory optimization: Clean up old messages to prevent memory bloat"""
+        key = f"{user_id}_{conversation_id}" if conversation_id else user_id
+        if key in self.session_messages:
+            messages = self.session_messages[key]
+            if len(messages) > MAX_SESSION_MESSAGES:
+                # Keep only the most recent messages
+                self.session_messages[key] = messages[-MAX_SESSION_MESSAGES:]
 
     def store_conversation(self, user_id: str, conversation_id: str, user_message: str, ai_response: str, tool_calls: Optional[List[Dict]] = None):
         """Store conversation in ChromaDB for persistence"""
@@ -1340,7 +1388,7 @@ class PersistentMultiUserConversationManager:
             )
             
             history = []
-            if results['documents']:
+            if results and results.get('documents') and results['documents']:
                 for i, doc in enumerate(results['documents'][0]):
                     metadata = results['metadatas'][0][i]
                     # Parse back the user and assistant messages
@@ -1405,8 +1453,47 @@ class PersistentMultiUserConversationManager:
             print(f"❌ Error retrieving context: {e}")
             return ""
 
-# Initialize global conversation manager
+# Initialize global conversation manager with memory optimization
 conversation_manager = PersistentMultiUserConversationManager()
+
+# Memory optimization: Limit in-memory session history
+MAX_SESSION_MESSAGES = int(os.getenv("MAX_SESSION_MESSAGES", "50"))  # Limit to 50 messages per session
+
+def get_memory_usage():
+    """Get current memory usage statistics"""
+    try:
+        process = psutil.Process(os.getpid())
+        memory_info = process.memory_info()
+        return {
+            "rss_mb": round(memory_info.rss / 1024 / 1024, 2),
+            "vms_mb": round(memory_info.vms / 1024 / 1024, 2),
+            "percent": round(process.memory_percent(), 2)
+        }
+    except:
+        return {"rss_mb": 0, "vms_mb": 0, "percent": 0}
+
+def cleanup_memory():
+    """Force garbage collection and cleanup"""
+    try:
+        # Clear conversation manager cache periodically
+        if len(conversation_manager.session_messages) > 100:  # Limit active sessions
+            # Keep only the most recent 50 sessions
+            sorted_sessions = sorted(
+                conversation_manager.session_messages.items(),
+                key=lambda x: x[1][-1].additional_kwargs.get('timestamp', 0) if x[1] else 0,
+                reverse=True
+            )
+            conversation_manager.session_messages = dict(sorted_sessions[:50])
+        
+        # Force garbage collection
+        gc.collect()
+        
+        # Log memory usage
+        memory_stats = get_memory_usage()
+        print(f"🧹 Memory cleanup completed. RSS: {memory_stats['rss_mb']}MB, Usage: {memory_stats['percent']}%")
+        
+    except Exception as e:
+        print(f"Memory cleanup error: {e}")
 
 # Initialize TTS and knowledge base on startup
 initialize_tts()
@@ -1494,14 +1581,17 @@ async def process_chat_message_with_langchain(message: str, user_id: str, conver
             HumanMessage(content=message),  # store original (without injected context)
             AIMessage(content=response)
         ]
+        
+        # Memory optimization: Clean up old messages
+        conversation_manager.cleanup_old_messages(user_id, conversation_id)
 
         # Persist to ChromaDB
-        conversation_manager.store_conversation(user_id, conversation_id, message, response, tool_calls)
+        conversation_manager.store_conversation(user_id, conversation_id, str(message), str(response), tool_calls)
 
         # Generate TTS audio
-        audio_base64 = text_to_speech(response, max_length=200, speed=speech_speed, voice=voice, model=tts_model)
+        audio_base64 = text_to_speech(str(response), max_length=200, speed=speech_speed, voice=voice, model=tts_model)
 
-        return response, tool_calls, audio_base64
+        return str(response), tool_calls, audio_base64
 
     except Exception as e:
         error_message = f"I'm sorry, I encountered an error while processing your request: {str(e)}"
@@ -1626,10 +1716,14 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, conversation_id
             # ── Persist session & ChromaDB ────────────────────────────────
             key = f"{user_id}_{conversation_id}" if conversation_id else user_id
             conversation_manager.session_messages[key] = list(session_msgs) + [
-                HumanMessage(content=user_message),
-                AIMessage(content=response_text)
+                HumanMessage(content=str(user_message)),
+                AIMessage(content=str(response_text))
             ]
-            conversation_manager.store_conversation(user_id, conversation_id, user_message, response_text, tool_calls)
+            
+            # Memory optimization: Clean up old messages
+            conversation_manager.cleanup_old_messages(user_id, conversation_id)
+            
+            conversation_manager.store_conversation(user_id, conversation_id, str(user_message), str(response_text), tool_calls)
 
             # ── Generate TTS (after full text is assembled) ───────────────
             audio_base64 = text_to_speech(response_text, max_length=200, speed=speech_speed, voice=voice, model=tts_model)
@@ -1808,17 +1902,35 @@ async def get_stats():
         # Get knowledge base count
         knowledge_count = travel_knowledge_collection.count()
         
+        # Get memory usage statistics
+        memory_stats = get_memory_usage()
+        
         return {
             "total_conversations": total_conversations,
             "unique_users": len(unique_users),
             "knowledge_items": knowledge_count,
             "active_sessions": len(conversation_manager.session_messages),
             "tts_available": TTS_AVAILABLE,
+            "memory_usage": memory_stats,
             "timestamp": datetime.now().isoformat()
         }
     
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving stats: {str(e)}")
+
+@app.post("/api/cleanup")
+async def cleanup_memory_endpoint():
+    """Manual memory cleanup endpoint"""
+    try:
+        cleanup_memory()
+        memory_stats = get_memory_usage()
+        return {
+            "message": "Memory cleanup completed successfully",
+            "memory_usage": memory_stats,
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during cleanup: {str(e)}")
 
 @app.get("/health")
 async def health_check():
