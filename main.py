@@ -1850,16 +1850,18 @@ def start_server():
     print("🕐 Date Awareness: Enhanced")
     
     # Get port from environment variable (configurable for cloud deployment)
-    # Note: Cloud Run automatically sets PORT, so we don't need to read it manually
-    port = 8000
+    # Cloud Run automatically sets PORT, so we use that
+    port = int(os.getenv("PORT", "8000"))
     
     # Disable reload in production
     reload = os.getenv("ENVIRONMENT", "development") == "development"
     
     if reload:
-        print("💬 Chat Interface: http://localhost:8000")
-        print("📖 API Documentation: http://localhost:8000/docs")
-        print("🔧 Health Check: http://localhost:8000/health")
+        print(f"💬 Chat Interface: http://localhost:{port}")
+        print(f"📖 API Documentation: http://localhost:{port}/docs")
+        print(f"🔧 Health Check: http://localhost:{port}/health")
+    else:
+        print(f"🌐 Server starting on port {port} (Cloud Run)")
     
     uvicorn.run(
         "main:app",

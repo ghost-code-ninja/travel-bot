@@ -25,8 +25,9 @@ gcloud services enable \
   --project="${PROJECT_ID}" --quiet
 
 echo "==> Setting up IAM permissions for Secret Manager access..."
-# Get the default compute service account
-SERVICE_ACCOUNT="${PROJECT_ID}-compute@developer.gserviceaccount.com"
+# Get the default compute service account using project number
+PROJECT_NUMBER=$(gcloud projects describe "${PROJECT_ID}" --format="value(projectNumber)")
+SERVICE_ACCOUNT="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
 # Grant Secret Manager Secret Accessor role to the service account
 gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
@@ -43,11 +44,11 @@ gcloud artifacts repositories create "${IMAGE_REPO}" \
   --location="${REGION}" \
   --project="${PROJECT_ID}" 2>/dev/null || true
 
-# echo "==> Building and pushing Docker image..."
-# gcloud builds submit \
-#   --tag "${IMAGE_URL}" \
-#   --project="${PROJECT_ID}" \
-#   .
+echo "==> Building and pushing Docker image..."
+gcloud builds submit \
+  --tag "${IMAGE_URL}" \
+  --project="${PROJECT_ID}" \
+  .
 
 echo "==> Storing secrets in Secret Manager..."
 # Only creates the secret if it doesn't already exist
