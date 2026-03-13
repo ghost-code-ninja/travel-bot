@@ -1,0 +1,2102 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TravelBot Agent</title>
+    <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+    <link rel="shortcut icon" type="image/x-icon" href="/static/favicon.ico">
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/favicon.ico">
+    
+    <!-- Marked.js for markdown parsing -->
+    <script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"></script>
+    <!-- DOMPurify for sanitizing HTML -->
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.3/dist/purify.min.js"></script>
+    <!-- Highlight.js for syntax highlighting -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/styles/github.min.css">
+    <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+    
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+
+      .chat-container {
+        background: white;
+        border-radius: 20px;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+        width: 100%;
+        max-width: 1000px;
+        height: 90vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .chat-header {
+        background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+        color: white;
+        padding: 20px 25px;
+        text-align: center;
+        border-radius: 20px 20px 0 0;
+        position: relative;
+      }
+
+      .chat-header h1 {
+        font-size: 28px;
+        margin-bottom: 5px;
+        font-weight: 600;
+      }
+
+      .user-info {
+        background: rgba(255, 255, 255, 0.1);
+        border-radius: 15px;
+        padding: 10px 15px;
+        margin: 10px 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .user-info input {
+        background: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        border-radius: 8px;
+        padding: 8px 12px;
+        color: white;
+        width: 200px;
+      }
+
+      .user-info input::placeholder {
+        color: rgba(255, 255, 255, 0.7);
+      }
+
+      .user-info button {
+        background: rgba(255, 255, 255, 0.2);
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        border-radius: 8px;
+        padding: 8px 15px;
+        color: white;
+        cursor: pointer;
+        transition: all 0.3s ease;
+      }
+
+      .user-info button:hover {
+        background: rgba(255, 255, 255, 0.3);
+      }
+
+      .chat-header p {
+        font-size: 16px;
+        opacity: 0.9;
+      }
+
+      .feature-indicators {
+        position: absolute;
+        top: 15px;
+        right: 20px;
+        display: flex;
+        gap: 10px;
+      }
+
+      .feature-indicator {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.2);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        cursor: pointer;
+        transition: all 0.3s ease;
+      }
+
+      .feature-indicator.active {
+        background: rgba(255, 255, 255, 0.3);
+        transform: scale(1.1);
+      }
+
+      .feature-indicator:hover {
+        background: rgba(255, 255, 255, 0.3);
+      }
+
+      .chat-messages {
+        flex: 1;
+        padding: 20px;
+        overflow-y: auto;
+        background: #f8fafc;
+        display: flex;
+        flex-direction: column;
+        gap: 15px;
+      }
+
+      .message {
+        max-width: 80%;
+        padding: 15px 18px;
+        border-radius: 18px;
+        word-wrap: break-word;
+        animation: slideIn 0.3s ease;
+        position: relative;
+        cursor: pointer;
+        transition: all 0.3s ease;
+      }
+
+      .message:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+      }
+
+      .message.selected {
+        border: 2px solid #4facfe;
+        box-shadow: 0 0 10px rgba(79, 172, 254, 0.3);
+        transform: scale(1.02);
+      }
+
+      .user-message.selected {
+        border: 2px solid #ffffff;
+        box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+      }
+
+      .message-controls {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        display: none;
+        gap: 5px;
+      }
+
+      .message:hover .message-controls {
+        display: flex;
+      }
+
+      .control-btn {
+        background: rgba(0, 0, 0, 0.1);
+        border: none;
+        border-radius: 50%;
+        width: 25px;
+        height: 25px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        transition: background 0.2s ease;
+      }
+
+      .control-btn:hover {
+        background: rgba(0, 0, 0, 0.2);
+      }
+
+      .user-message .control-btn {
+        background: rgba(255, 255, 255, 0.2);
+      }
+
+      .user-message .control-btn:hover {
+        background: rgba(255, 255, 255, 0.3);
+      }
+
+      .audio-playing {
+        animation: audioWave 1s;
+      }
+
+      @keyframes audioWave {
+        0%,
+        100% {
+          transform: scale(1);
+        }
+        50% {
+          transform: scale(1.1);
+        }
+      }
+
+      .export-controls {
+        background: white;
+        padding: 15px 20px;
+        border-top: 1px solid #e2e8f0;
+        border-radius: 0;
+        display: none;
+        position: relative;
+      }
+
+      .export-controls.show {
+        display: block;
+      }
+
+      .export-buttons {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+
+      .export-btn {
+        background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+        color: white;
+        border: none;
+        padding: 10px 20px;
+        border-radius: 20px;
+        cursor: pointer;
+        font-size: 14px;
+        transition: transform 0.2s ease;
+      }
+
+      .export-btn:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+      }
+
+      .export-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        transform: none;
+      }
+
+      .user-message {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        align-self: flex-end;
+        margin-left: auto;
+      }
+
+      .bot-message {
+        background: white;
+        color: #333;
+        align-self: flex-start;
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+      }
+
+      .bot-message.streaming {
+        border-color: #4facfe;
+        box-shadow: 0 0 0 2px rgba(79, 172, 254, 0.15);
+      }
+
+      /* Enhanced message styling */
+      .message h1 {
+        font-size: 1.5em;
+        margin: 0.5em 0 0.3em 0;
+        color: #2d3748;
+        font-weight: 600;
+      }
+
+      .message h2 {
+        font-size: 1.3em;
+        margin: 0.4em 0 0.25em 0;
+        color: #2d3748;
+        font-weight: 600;
+      }
+
+      .message h3 {
+        font-size: 1.1em;
+        margin: 0.3em 0 0.2em 0;
+        color: #2d3748;
+        font-weight: 600;
+      }
+
+      .message h4 {
+        font-size: 1em;
+        margin: 0.25em 0 0.15em 0;
+        color: #2d3748;
+        font-weight: 600;
+      }
+
+      .user-message h1,
+      .user-message h2,
+      .user-message h3,
+      .user-message h4 {
+        color: white;
+      }
+
+      .message code {
+        background: #f7fafc;
+        padding: 2px 6px;
+        border-radius: 4px;
+        font-family: "Courier New", monospace;
+        font-size: 0.9em;
+      }
+
+      .user-message code {
+        background: rgba(255, 255, 255, 0.2);
+      }
+
+      /* Markdown-specific styling */
+      .message h1, .message h2, .message h3, .message h4, .message h5, .message h6 {
+        margin: 1em 0 0.5em 0;
+        line-height: 1.3;
+      }
+
+      .message h1 { font-size: 1.5em; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.3em; }
+      .message h2 { font-size: 1.3em; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.3em; }
+      .message h3 { font-size: 1.2em; color: #2d3748; }
+      .message h4 { font-size: 1.1em; color: #4a5568; }
+
+      .message p {
+        margin: 0.5em 0;
+        line-height: 1.6;
+      }
+
+      .message ul, .message ol {
+        margin: 0.5em 0 0.5em 1.5em;
+        padding-left: 0;
+      }
+
+      .message li {
+        margin: 0.3em 0;
+        line-height: 1.5;
+      }
+
+      .message ul li {
+        list-style-type: disc;
+      }
+
+      .message ol li {
+        list-style-type: decimal;
+      }
+
+      .message blockquote {
+        border-left: 4px solid #4facfe;
+        margin: 1em 0;
+        padding: 0.5em 1em;
+        background: #f8fafc;
+        font-style: italic;
+      }
+
+      .message pre {
+        background: #f7fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 1em;
+        overflow-x: auto;
+        margin: 1em 0;
+      }
+
+      .message pre code {
+        background: none;
+        padding: 0;
+        border-radius: 0;
+      }
+
+      .message table {
+        border-collapse: collapse;
+        width: 100%;
+        margin: 1em 0;
+      }
+
+      .message th, .message td {
+        border: 1px solid #e2e8f0;
+        padding: 0.5em;
+        text-align: left;
+      }
+
+      .message th {
+        background: #f7fafc;
+        font-weight: 600;
+      }
+
+      .message a {
+        color: #4facfe;
+        text-decoration: none;
+      }
+
+      .message a:hover {
+        text-decoration: underline;
+      }
+
+      .message strong {
+        font-weight: 600;
+        color: #2d3748;
+      }
+
+      .message em {
+        font-style: italic;
+        color: #4a5568;
+      }
+
+      .message hr {
+        border: none;
+        border-top: 1px solid #e2e8f0;
+        margin: 1.5em 0;
+      }
+
+      /* User message markdown styling (white text) */
+      .user-message h1, .user-message h2, .user-message h3, .user-message h4, .user-message h5, .user-message h6 {
+        color: white;
+        border-color: rgba(255, 255, 255, 0.3);
+      }
+
+      .user-message strong {
+        color: white;
+      }
+
+      .user-message em {
+        color: rgba(255, 255, 255, 0.9);
+      }
+
+      .user-message blockquote {
+        border-left-color: rgba(255, 255, 255, 0.5);
+        background: rgba(255, 255, 255, 0.1);
+        color: white;
+      }
+
+      .user-message pre {
+        background: rgba(255, 255, 255, 0.1);
+        border-color: rgba(255, 255, 255, 0.3);
+        color: white;
+      }
+
+      .user-message table th {
+        background: rgba(255, 255, 255, 0.1);
+      }
+
+      .user-message th, .user-message td {
+        border-color: rgba(255, 255, 255, 0.3);
+        color: white;
+      }
+
+      .user-message a {
+        color: #e6fffa;
+      }
+
+      .user-message hr {
+        border-top-color: rgba(255, 255, 255, 0.3);
+      }
+
+      .typing-indicator {
+        display: none;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        align-self: center;
+        border: none;
+        border-radius: 15px;
+        padding: 8px 14px;
+        font-weight: 500;
+        font-size: 12px;
+        box-shadow: 0 2px 6px rgba(102, 126, 234, 0.2);
+        position: relative;
+        overflow: hidden;
+        max-width: 150px;
+        margin: 8px auto;
+        animation: fadeInUp 0.3s ease;
+      }
+
+      .typing-indicator::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: -100%;
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.15), transparent);
+        animation: shimmer 1.5s infinite;
+      }
+
+      .typing-content {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        justify-content: center;
+      }
+
+      .typing-text {
+        font-size: 11px;
+        opacity: 0.9;
+      }
+
+      .typing-dots {
+        display: flex;
+        gap: 2px;
+      }
+
+      .typing-dots span {
+        width: 3px;
+        height: 3px;
+        background: rgba(255, 255, 255, 0.8);
+        border-radius: 50%;
+        animation: typingDots 1.2s infinite ease-in-out;
+      }
+
+      .typing-dots span:nth-child(1) {
+        animation-delay: 0s;
+      }
+
+      .typing-dots span:nth-child(2) {
+        animation-delay: 0.2s;
+      }
+
+      .typing-dots span:nth-child(3) {
+        animation-delay: 0.4s;
+      }
+
+      @keyframes typingDots {
+        0%,
+        60%,
+        100% {
+          transform: scale(0.8);
+          opacity: 0.5;
+        }
+        30% {
+          transform: scale(1.2);
+          opacity: 1;
+        }
+      }
+
+      @keyframes fadeInUp {
+        from {
+          opacity: 0;
+          transform: translateY(10px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes shimmer {
+        0% {
+          left: -100%;
+        }
+        100% {
+          left: 100%;
+        }
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 0.7;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+
+      .function-call-indicator {
+        background: #e6f3ff;
+        color: #0066cc;
+        font-size: 14px;
+        padding: 10px 15px;
+        border-radius: 15px;
+        margin: 5px 0;
+        border-left: 4px solid #0066cc;
+      }
+
+      .memory-indicator {
+        background: #f0f9ff;
+        color: #0369a1;
+        font-size: 12px;
+        padding: 8px 12px;
+        border-radius: 12px;
+        margin: 5px 0;
+        border-left: 3px solid #0369a1;
+        font-style: italic;
+      }
+
+      .chat-input-container {
+        padding: 20px 25px;
+        background: white;
+        border-top: 1px solid #e2e8f0;
+        border-radius: 0 0 20px 20px;
+      }
+
+      .input-controls {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 15px;
+        align-items: center;
+      }
+
+      .toggle-btn {
+        background: #f1f5f9;
+        border: 1px solid #e2e8f0;
+        border-radius: 20px;
+        padding: 8px 16px;
+        cursor: pointer;
+        font-size: 14px;
+        transition: all 0.3s ease;
+      }
+
+      .toggle-btn.active {
+        background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+        color: white;
+        border-color: #4facfe;
+      }
+
+      .speed-control {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 20px;
+        padding: 8px 16px;
+        font-size: 14px;
+      }
+
+      .speed-control label {
+        font-weight: 500;
+        color: #64748b;
+        margin: 0;
+      }
+
+      .speed-control input[type="range"] {
+        width: 80px;
+        margin: 0 5px;
+      }
+
+      .speed-control #speedValue {
+        font-weight: 600;
+        color: #1e293b;
+        min-width: 35px;
+      }
+
+      .voice-control {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 20px;
+        padding: 8px 16px;
+        font-size: 14px;
+      }
+
+      .voice-control label {
+        font-weight: 500;
+        color: #64748b;
+        margin: 0;
+        white-space: nowrap;
+      }
+
+      .voice-control select {
+        padding: 4px 8px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        font-size: 13px;
+        background: white;
+        color: #333;
+        font-weight: 500;
+      }
+
+      .tts-controls {
+        display: none;
+        align-items: center;
+        gap: 15px;
+        flex-wrap: wrap;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid #e2e8f0;
+        width: 100%;
+      }
+
+      .tts-controls.show {
+        display: flex;
+      }
+
+      .tts-toggle-btn {
+        background: #f1f5f9;
+        border: 1px solid #e2e8f0;
+        border-radius: 20px;
+        padding: 8px 16px;
+        cursor: pointer;
+        font-size: 14px;
+        transition: all 0.3s ease;
+        color: #64748b;
+      }
+
+      .tts-toggle-btn:hover {
+        background: #e2e8f0;
+      }
+
+      .tts-toggle-btn.active {
+        background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%);
+        color: white;
+        border-color: #f59e0b;
+      }
+
+      .chat-input-form {
+        display: flex;
+        gap: 15px;
+        align-items: center;
+      }
+
+      .chat-input {
+        flex: 1;
+        padding: 15px 20px;
+        border: 2px solid #e2e8f0;
+        border-radius: 25px;
+        font-size: 16px;
+        outline: none;
+        transition: border-color 0.3s ease;
+        resize: none;
+        min-height: 50px;
+        max-height: 120px;
+        font-family: inherit;
+      }
+
+      .chat-input:focus {
+        border-color: #4facfe;
+      }
+
+      .send-button {
+        background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+        color: white;
+        border: none;
+        border-radius: 50%;
+        width: 50px;
+        height: 50px;
+        cursor: pointer;
+        transition: transform 0.2s ease;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+      }
+
+      .send-button:hover {
+        transform: scale(1.1);
+      }
+
+      .send-button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        transform: none;
+      }
+
+      .welcome-message {
+        text-align: center;
+        color: #666;
+        font-style: italic;
+        margin: 20px 0;
+        padding: 20px;
+        background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+        background: -webkit-linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+        color: white;
+        border-radius: 15px;
+      }
+
+      .suggested-prompts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 15px;
+        justify-content: center;
+      }
+
+      .prompt-button {
+        background: rgba(255, 255, 255, 0.2);
+        color: white;
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        padding: 8px 15px;
+        border-radius: 20px;
+        cursor: pointer;
+        font-size: 14px;
+        transition: all 0.3s ease;
+      }
+
+      .prompt-button:hover {
+        background: rgba(255, 255, 255, 0.3);
+        transform: translateY(-2px);
+      }
+
+      .connection-status {
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        padding: 10px 15px;
+        border-radius: 20px;
+        color: white;
+        font-size: 14px;
+        z-index: 1000;
+      }
+
+      .connected {
+        background: #10b981;
+      }
+
+      .disconnected {
+        background: #ef4444;
+      }
+
+      /* Responsive design */
+      @media (max-width: 768px) {
+        body {
+          padding: 10px;
+        }
+
+        .chat-container {
+          height: 90vh;
+          border-radius: 15px;
+        }
+
+        .chat-header {
+          padding: 15px 20px;
+          border-radius: 15px 15px 0 0;
+        }
+
+        .chat-header h1 {
+          font-size: 24px;
+        }
+
+        .feature-indicators {
+          position: static;
+          justify-content: center;
+          margin-top: 10px;
+        }
+
+        .message {
+          max-width: 90%;
+          padding: 12px 15px;
+        }
+
+        .chat-input-container {
+          padding: 15px 20px;
+          border-radius: 0 0 15px 15px;
+        }
+
+        .suggested-prompts {
+          flex-direction: column;
+          align-items: center;
+        }
+
+        .prompt-button {
+          width: 100%;
+          max-width: 300px;
+          text-align: center;
+        }
+
+        .input-controls {
+          flex-wrap: wrap;
+          gap: 5px;
+        }
+
+        .toggle-btn,
+        .tts-toggle-btn {
+          font-size: 12px;
+          padding: 6px 12px;
+        }
+
+        .tts-controls {
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .speed-control,
+        .voice-control {
+          justify-content: space-between;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="connection-status disconnected" id="connectionStatus">🔌 Connecting...</div>
+
+    <div class="chat-container">
+      <div class="user-header" id="userHeader" style="display: none;">
+        <div style="
+          background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+          color: white;
+          padding: 12px 20px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 14px;
+          border-radius: 20px 20px 0 0;
+        ">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 16px;">👤</span>
+            <span id="userDisplayName"></span>
+          </div>
+          <button onclick="window.chatbot.showNameInput()" style="
+            background: rgba(255, 255, 255, 0.2);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            color: white;
+            padding: 4px 8px;
+            border-radius: 12px;
+            cursor: pointer;
+            font-size: 12px;
+          ">✏️ Edit</button>
+        </div>
+      </div>
+      <div class="chat-messages" id="chatMessages">
+        <div class="welcome-message">
+          <h3>✈️ Welcome to TravelBot Agent! ✈️</h3>
+          <p>
+            I'm your enhanced personal travel assistant with memory and voice capabilities! I can
+            search for hotels, find flights, check weather, suggest activities, convert currencies
+            including Vietnamese Dong (VND), and I remember our conversations to provide
+            personalized recommendations.
+          </p>
+
+          <div class="suggested-prompts">
+            <button
+              class="prompt-button"
+              onclick="sendSuggestedMessage('Find me a hotel in Paris for next weekend')"
+            >
+              🏨 Find hotels in Paris
+            </button>
+            <button
+              class="prompt-button"
+              onclick="sendSuggestedMessage('Search flights from New York to Tokyo')"
+            >
+              ✈️ Search flights to Tokyo
+            </button>
+            <button
+              class="prompt-button"
+              onclick="sendSuggestedMessage('What\'s the weather like in London next week?')"
+            >
+              🌤️ Check London weather
+            </button>
+            <button
+              class="prompt-button"
+              onclick="sendSuggestedMessage('Suggest activities in Barcelona')"
+            >
+              🎭 Barcelona activities
+            </button>
+            <button
+              class="prompt-button"
+              onclick="sendSuggestedMessage('Convert USD to VND')"
+            >
+              💱 Convert USD to VND
+            </button>
+            <button
+              class="prompt-button"
+              onclick="sendSuggestedMessage('Plan a 3-day trip to Rome based on my preferences')"
+            >
+              📋 Plan Rome itinerary
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="typing-indicator" id="typingIndicator">
+        <div class="typing-content">
+          <span class="typing-text">TravelBot is thinking</span>
+          <div class="typing-dots">
+            <span></span>
+            <span></span>
+            <span></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="export-controls" id="exportControls">
+        <div class="selected-count" id="selectedCount">0 messages selected</div>
+        <div class="export-buttons">
+          <button class="export-btn" onclick="exportSelected('excel')" id="exportExcelBtn">
+            📊 Export to Excel
+          </button>
+          <button class="export-btn" onclick="exportSelected('txt')" id="exportTxtBtn">
+            📄 Export to TXT
+          </button>
+        </div>
+      </div>
+
+      <div class="chat-input-container">
+        <div class="input-controls">
+          <button class="toggle-btn active" id="ttsToggle" onclick="toggleTTS()">
+            🔊 Voice Response
+          </button>
+          <button class="toggle-btn active" id="memoryToggle" onclick="toggleMemory()">
+            🧠 Use Memory
+          </button>
+          <button class="toggle-btn" id="knowledgeToggle" onclick="showKnowledgeSearch()">
+            📚 Search Knowledge
+          </button>
+          <button class="tts-toggle-btn" id="ttsControlsToggle" onclick="toggleTTSControls()">
+            ⚙️ Voice Settings
+          </button>
+        </div>
+        <div class="tts-controls" id="ttsControls">
+          <div class="speed-control">
+            <label for="speedSlider">🗣️ Speed:</label>
+            <input type="range" id="speedSlider" min="0.25" max="4.0" step="0.25" value="1.0" />
+            <span id="speedValue">1.0x</span>
+          </div>
+          <div class="voice-control">
+            <label for="voiceSelect">🎭 Voice:</label>
+            <select id="voiceSelect">
+              <option value="alloy">🎭 Alloy (Balanced, Neutral)</option>
+              <option value="echo">👨 Echo (Male, Clear)</option>
+              <option value="fable">👩 Fable (Female, Expressive)</option>
+              <option value="onyx">🎤 Onyx (Deep Male, Authoritative)</option>
+              <option value="nova">✨ Nova (Young Female, Energetic)</option>
+              <option value="shimmer">🌟 Shimmer (Soft Female, Gentle)</option>
+            </select>
+            <button
+              type="button"
+              id="voicePreview"
+              onclick="app.previewVoice()"
+              style="background: none; border: none; font-size: 16px; cursor: pointer; padding: 4px"
+              title="Preview voice"
+            >
+              🔊
+            </button>
+          </div>
+          <div class="voice-control">
+            <label for="modelSelect">⚡ Quality:</label>
+            <select id="modelSelect">
+              <option value="tts-1">Fast (Standard)</option>
+              <option value="tts-1-hd">HD (High Quality)</option>
+            </select>
+          </div>
+        </div>
+        <form class="chat-input-form" id="chatForm">
+          <textarea
+            class="chat-input"
+            id="messageInput"
+            placeholder="Ask me about hotels, flights, weather, or activities..."
+            rows="1"
+            required
+          ></textarea>
+          <button type="submit" class="send-button" id="sendButton">➤</button>
+        </form>
+      </div>
+    </div>
+
+    <script>
+      class TravelChatbot {
+        constructor() {
+          this.userId = this.generateOrRetrieveUserId(); // Generate unique user ID
+          this.conversationId = this.generateConversationId();
+          this.socket = null;
+          this.isConnected = false;
+          this.isReturningUser = false; // Will be set by generateOrRetrieveUserId
+          this.messages = []; // Store all messages for export
+          this.ttsEnabled = true;
+          this.memoryEnabled = true;
+          this.currentAudio = null;
+          this.speechSpeed = 1.0; // Default speech speed
+          this.selectedVoice = "alloy"; // Default voice
+          this.selectedModel = "tts-1"; // Default TTS model
+
+          this.initializeElements();
+          this.setupEventListeners();
+          this.connectWebSocket();
+          this.checkSystemCapabilities();
+          this.displayUserInfo();
+        }
+
+        generateOrRetrieveUserId() {
+          // Check if user ID exists in localStorage
+          let storedUserId = localStorage.getItem('travelbot_user_id');
+          
+          if (storedUserId) {
+            console.log('Found existing user ID:', storedUserId);
+            this.isReturningUser = true;
+            return storedUserId;
+          }
+
+          // Generate new unique user ID based on browser fingerprint
+          const fingerprint = this.generateBrowserFingerprint();
+          const timestamp = Date.now();
+          const userId = `user_${fingerprint}_${timestamp}`;
+          
+          // Store in localStorage for persistence
+          localStorage.setItem('travelbot_user_id', userId);
+          console.log('Generated new user ID:', userId);
+          this.isReturningUser = false;
+          
+          return userId;
+        }
+
+        generateBrowserFingerprint() {
+          // Create a simple browser fingerprint based on available properties
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          ctx.textBaseline = 'top';
+          ctx.font = '14px Arial';
+          ctx.fillText('Browser fingerprint', 2, 2);
+          
+          const fingerprint = [
+            navigator.userAgent,
+            navigator.language,
+            screen.width + 'x' + screen.height,
+            screen.colorDepth,
+            new Date().getTimezoneOffset(),
+            canvas.toDataURL()
+          ].join('|');
+          
+          // Simple hash function
+          let hash = 0;
+          for (let i = 0; i < fingerprint.length; i++) {
+            const char = fingerprint.charCodeAt(i);
+            hash = ((hash << 5) - hash) + char;
+            hash = hash & hash; // Convert to 32-bit integer
+          }
+          
+          return Math.abs(hash).toString(36).substr(0, 8);
+        }
+
+        generateConversationId() {
+          return "conv_" + Math.random().toString(36).substr(2, 9) + "_" + Date.now();
+        }
+
+        displayUserInfo() {
+          // Add user info display to welcome message
+          const welcomeMessage = document.querySelector('.welcome-message');
+          if (welcomeMessage) {
+            const isReturningUser = localStorage.getItem('travelbot_user_id') !== null;
+            const storedName = localStorage.getItem('travelbot_user_name');
+            
+            // Update header if name exists
+            if (storedName) {
+              this.updateUserHeader(storedName);
+            }
+            
+            const userInfoDiv = document.createElement('div');
+            userInfoDiv.style.cssText = `
+              margin-top: 15px;
+              padding: 15px;
+              background: rgba(255, 255, 255, 0.1);
+              border-radius: 8px;
+              font-size: 14px;
+              color: rgba(255, 255, 255, 0.9);
+              border-left: 4px solid rgba(255, 255, 255, 0.3);
+            `;
+            
+            let userInfoContent = '';
+            
+            if (isReturningUser && storedName) {
+              userInfoContent = `
+                <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+                  <span style="font-size: 18px;">🎉</span>
+                  <strong>Welcome back, ${storedName}!</strong>
+                </div>
+                <div style="font-size: 12px; opacity: 0.8;">
+                  👤 User ID: ${this.userId}<br>
+                  💾 Your conversations and preferences have been restored
+                </div>
+              `;
+            } else if (isReturningUser) {
+              userInfoContent = `
+                <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+                  <span style="font-size: 18px;">🔄</span>
+                  <strong>Welcome back!</strong>
+                </div>
+                <div style="font-size: 12px; opacity: 0.8;">
+                  👤 User ID: ${this.userId}<br>
+                  💾 Your conversations have been restored
+                </div>
+                <div style="margin-top: 10px;">
+                  <button onclick="window.chatbot.showNameInput()" style="
+                    background: rgba(255, 255, 255, 0.2);
+                    border: 1px solid rgba(255, 255, 255, 0.3);
+                    color: white;
+                    padding: 6px 12px;
+                    border-radius: 15px;
+                    cursor: pointer;
+                    font-size: 12px;
+                    transition: all 0.3s ease;
+                  ">✏️ Set Your Name</button>
+                </div>
+              `;
+            } else {
+              userInfoContent = `
+                <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+                  <span style="font-size: 18px;">👋</span>
+                  <strong>Welcome to TravelBot Agent!</strong>
+                </div>
+                <div style="font-size: 12px; opacity: 0.8;">
+                  👤 Your new User ID: ${this.userId}<br>
+                  💾 Your conversations will be automatically saved
+                </div>
+                <div style="margin-top: 10px;">
+                  <button onclick="window.chatbot.showNameInput()" style="
+                    background: rgba(255, 255, 255, 0.2);
+                    border: 1px solid rgba(255, 255, 255, 0.3);
+                    color: white;
+                    padding: 6px 12px;
+                    border-radius: 15px;
+                    cursor: pointer;
+                    font-size: 12px;
+                    transition: all 0.3s ease;
+                  ">✏️ Set Your Name</button>
+                </div>
+              `;
+            }
+            
+            userInfoDiv.innerHTML = userInfoContent;
+            welcomeMessage.appendChild(userInfoDiv);
+          }
+        }
+
+        showNameInput() {
+          const currentName = localStorage.getItem('travelbot_user_name') || '';
+          const name = prompt('What would you like me to call you?', currentName);
+          
+          if (name && name.trim()) {
+            const trimmedName = name.trim();
+            localStorage.setItem('travelbot_user_name', trimmedName);
+            
+            // Update header display
+            this.updateUserHeader(trimmedName);
+            
+            // Refresh the user info display
+            const welcomeMessage = document.querySelector('.welcome-message');
+            const userInfoDiv = welcomeMessage.querySelector('div[style*="border-left"]');
+            if (userInfoDiv) {
+              userInfoDiv.remove();
+            }
+            this.displayUserInfo();
+            
+            // Add a message about the name being set
+            this.addMessage(`Hello ${trimmedName}! 👋 I've saved your name and will remember it for future visits. How can I help you plan your travels today?`, 'bot');
+          }
+        }
+
+        updateUserHeader(name) {
+          const userHeader = document.getElementById('userHeader');
+          const userDisplayName = document.getElementById('userDisplayName');
+          
+          if (name) {
+            userDisplayName.textContent = name;
+            userHeader.style.display = 'block';
+          } else {
+            userHeader.style.display = 'none';
+          }
+        }
+
+        clearChat() {
+          const welcomeMessage = this.chatMessages.querySelector(".welcome-message");
+          this.chatMessages.innerHTML = "";
+          if (welcomeMessage) {
+            this.chatMessages.appendChild(welcomeMessage);
+          }
+          this.messages = [];
+        }
+
+        initializeElements() {
+          this.chatMessages = document.getElementById("chatMessages");
+          this.messageInput = document.getElementById("messageInput");
+          this.chatForm = document.getElementById("chatForm");
+          this.sendButton = document.getElementById("sendButton");
+          this.typingIndicator = document.getElementById("typingIndicator");
+          this.connectionStatus = document.getElementById("connectionStatus");
+          this.exportControls = document.getElementById("exportControls");
+          this.selectedCount = document.getElementById("selectedCount");
+          this.ttsToggle = document.getElementById("ttsToggle");
+          this.memoryToggle = document.getElementById("memoryToggle");
+          this.memoryIndicator = document.getElementsByClassName("memory-indicator")[0];
+          this.speedSlider = document.getElementById("speedSlider");
+          this.speedValue = document.getElementById("speedValue");
+          this.voiceSelect = document.getElementById("voiceSelect");
+          this.modelSelect = document.getElementById("modelSelect");
+        }
+
+        setupEventListeners() {
+          this.chatForm.addEventListener("submit", (e) => this.handleSubmit(e));
+
+          // Auto-resize textarea
+          this.messageInput.addEventListener("input", () => {
+            this.messageInput.style.height = "auto";
+            this.messageInput.style.height = Math.min(this.messageInput.scrollHeight, 120) + "px";
+          });
+
+          // Enter to send, Shift+Enter for new line
+          this.messageInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              this.chatForm.dispatchEvent(new Event("submit"));
+            }
+          });
+
+          // Speed slider event listener
+          this.speedSlider.addEventListener("input", (e) => {
+            this.speechSpeed = parseFloat(e.target.value);
+            this.speedValue.textContent = this.speechSpeed.toFixed(1) + "x";
+          });
+
+          // Voice selection event listeners
+          this.voiceSelect.addEventListener("change", (e) => {
+            this.selectedVoice = e.target.value;
+            console.log("Voice changed to:", this.selectedVoice);
+          });
+
+          this.modelSelect.addEventListener("change", (e) => {
+            this.selectedModel = e.target.value;
+            console.log("TTS model changed to:", this.selectedModel);
+          });
+        }
+
+        async checkSystemCapabilities() {
+          try {
+            const response = await fetch("/api/stats");
+            const data = await response.json();
+
+            // Update TTS status
+            if (!data.tts_available) {
+              this.ttsEnabled = false;
+              this.ttsToggle.classList.remove("active");
+              this.ttsToggle.textContent = "🔇 Voice Disabled";
+            }
+
+            // Update memory status
+            if (data.knowledge_base_entries > 0) {
+              this.memoryIndicator.classList.add("active");
+            } else {
+              this.memoryIndicator.classList.remove("active");
+            }
+
+            console.log("System capabilities:", data);
+          } catch (error) {
+            console.error("Error checking capabilities:", error);
+          }
+        }
+
+        connectWebSocket() {
+          const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+          const wsUrl = `${protocol}//${window.location.host}/ws/${this.userId}/${this.conversationId}`;
+
+          this.socket = new WebSocket(wsUrl);
+
+          this.socket.onopen = () => {
+            this.isConnected = true;
+            this.updateConnectionStatus(true);
+            console.log("🔗 Connected to TravelBot Agent");
+          };
+
+          this.socket.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            this.handleBotResponse(data);
+          };
+
+          this.socket.onclose = () => {
+            this.isConnected = false;
+            this.updateConnectionStatus(false);
+            console.log("🔌 Disconnected from TravelBot Agent");
+
+            // Attempt to reconnect after 3 seconds
+            setTimeout(() => this.connectWebSocket(), 3000);
+          };
+
+          this.socket.onerror = (error) => {
+            console.error("❌ WebSocket error:", error);
+            this.isConnected = false;
+            this.updateConnectionStatus(false);
+          };
+        }
+
+        disconnectWebSocket() {
+          if (this.socket) {
+            this.socket.close();
+            this.socket = null;
+            this.isConnected = false;
+            this.updateConnectionStatus(false);
+          }
+        }
+
+        updateConnectionStatus(connected) {
+          if (connected) {
+            this.connectionStatus.textContent = "🟢 Connected";
+            this.connectionStatus.className = "connection-status connected";
+          } else {
+            this.connectionStatus.textContent = "🔴 Disconnected";
+            this.connectionStatus.className = "connection-status disconnected";
+          }
+        }
+
+        handleSubmit(e) {
+          e.preventDefault();
+
+          const message = this.messageInput.value.trim();
+          if (!message || !this.isConnected) return;
+
+          this.sendMessage(message);
+          this.messageInput.value = "";
+          this.messageInput.style.height = "auto";
+        }
+
+        sendMessage(message) {
+          // Display user message
+          this.addMessage(message, "user");
+
+          // Show typing indicator
+          this.showTypingIndicator();
+
+          // Disable send button
+          this.sendButton.disabled = true;
+
+          // Send message via WebSocket
+          if (this.socket && this.isConnected) {
+            this.socket.send(
+              JSON.stringify({
+                message: message,
+                user_id: this.userId,
+                conversation_id: this.conversationId,
+                speech_speed: this.speechSpeed,
+                voice: this.selectedVoice,
+                tts_model: this.selectedModel,
+              })
+            );
+          }
+        }
+
+        handleBotResponse(data) {
+          if (data.type === "tool_start") {
+            // Show which tool is being called while the user waits
+            this.updateTypingIndicator(`🔧 Using ${data.tool.replace(/_/g, " ")}…`);
+            return;
+          }
+
+          if (data.type === "chunk") {
+            // First chunk — swap typing indicator for a live message bubble
+            if (!this._streamingEl) {
+              this.hideTypingIndicator();
+              this._streamingEl = this._createStreamingBubble();
+              this._streamingText = "";
+            }
+            this._streamingText += data.content;
+            this._renderStreamingBubble(this._streamingEl, this._streamingText);
+            return;
+          }
+
+          if (data.type === "done") {
+            // Finalise the streaming bubble (or fall through if no chunks arrived)
+            this.hideTypingIndicator();
+            this.sendButton.disabled = false;
+
+            let messageElement = this._streamingEl;
+            if (!messageElement) {
+              // No chunks (pure tool response, very short answer, or fallback)
+              messageElement = this.addMessage("", "bot");
+            }
+            // Freeze the final rendered content
+            if (this._streamingText) {
+              this._renderStreamingBubble(messageElement, this._streamingText);
+            }
+            this._streamingEl = null;
+            this._streamingText = "";
+
+            // Show tool call summary
+            if (data.function_calls && data.function_calls.length > 0) {
+              this.addConsolidatedFunctionCallIndicator(data.function_calls);
+            }
+
+            // Play TTS
+            if (this.ttsEnabled && data.audio_base64) {
+              this.playTTS(data.audio_base64, messageElement);
+            }
+            return;
+          }
+
+          if (data.type === "response") {
+            // Legacy / fallback full response
+            this.hideTypingIndicator();
+            this.sendButton.disabled = false;
+            if (data.function_calls && data.function_calls.length > 0) {
+              this.addConsolidatedFunctionCallIndicator(data.function_calls);
+            }
+            const messageElement = this.addMessage(data.content, "bot");
+            if (this.ttsEnabled && data.audio_base64) {
+              this.playTTS(data.audio_base64, messageElement);
+            }
+          }
+        }
+
+        _createStreamingBubble() {
+          const messageDiv = document.createElement("div");
+          messageDiv.className = "message bot-message streaming";
+          const contentDiv = document.createElement("div");
+          contentDiv.className = "message-content";
+          messageDiv.appendChild(contentDiv);
+          this.chatMessages.appendChild(messageDiv);
+          this.chatMessages.scrollTop = this.chatMessages.scrollHeight;
+          return messageDiv;
+        }
+
+        _renderStreamingBubble(el, text) {
+          const contentDiv = el.querySelector(".message-content") || el;
+          const parsed = typeof marked !== "undefined" ? marked.parse(text) : text;
+          const safe = typeof DOMPurify !== "undefined" ? DOMPurify.sanitize(parsed) : parsed;
+          contentDiv.innerHTML = safe;
+          this.chatMessages.scrollTop = this.chatMessages.scrollHeight;
+        }
+
+
+        addMessage(content, sender) {
+          const messageDiv = document.createElement("div");
+          messageDiv.className = `message ${sender}-message`;
+
+          // Add message controls
+          const controlsDiv = document.createElement("div");
+          controlsDiv.className = "message-controls";
+
+          if (sender === "bot") {
+            // Add TTS control for bot messages
+            const ttsBtn = document.createElement("button");
+            ttsBtn.className = "control-btn";
+            ttsBtn.innerHTML = "🔊";
+            ttsBtn.title = "Play audio";
+            ttsBtn.onclick = () => this.playMessageTTS(content, messageDiv);
+            controlsDiv.appendChild(ttsBtn);
+          }
+
+          messageDiv.appendChild(controlsDiv);
+
+          // Convert markdown-like formatting to HTML
+          const formattedContent = this.formatMessage(content);
+          messageDiv.innerHTML = controlsDiv.outerHTML + formattedContent;
+
+          // Store message data for export
+          const messageData = {
+            role: sender,
+            content: content,
+            timestamp: new Date().toISOString(),
+          };
+
+          // Attach message data to the message element
+          messageDiv.setAttribute("data-message", JSON.stringify(messageData));
+          messageDiv.setAttribute("data-selected", "false");
+
+          // Add click event listener for selection
+          messageDiv.addEventListener("click", (e) => {
+            // Don't select if clicking on controls
+            if (!e.target.closest(".message-controls")) {
+              this.toggleMessageSelection(messageDiv);
+            }
+          });
+
+          this.chatMessages.appendChild(messageDiv);
+          this.messages.push(messageData);
+          this.scrollToBottom();
+
+          return messageDiv;
+        }
+
+        async playMessageTTS(text, messageElement) {
+          try {
+            const response = await fetch("/api/tts", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                text: text,
+                speed: this.speechSpeed,
+                max_length: 200,
+                voice: this.selectedVoice,
+                model: this.selectedModel,
+              }),
+            });
+
+            if (!response.ok) {
+              throw new Error("TTS request failed");
+            }
+
+            const data = await response.json();
+            if (data.audio_base64) {
+              this.playTTS(data.audio_base64, messageElement);
+            }
+          } catch (error) {
+            console.error("TTS error:", error);
+          }
+        }
+
+        playTTS(audioBase64, messageElement) {
+          try {
+            // Stop current audio if playing
+            if (this.currentAudio) {
+              this.currentAudio.pause();
+              this.currentAudio = null;
+            }
+
+            // Create audio element (OpenAI TTS returns MP3)
+            const audio = new Audio(`data:audio/mp3;base64,${audioBase64}`);
+            this.currentAudio = audio;
+
+            // Add visual feedback
+            messageElement.classList.add("audio-playing");
+
+            audio.onplay = () => {
+              console.log("🔊 Playing TTS audio");
+            };
+
+            audio.onended = () => {
+              messageElement.classList.remove("audio-playing");
+              this.currentAudio = null;
+            };
+
+            audio.onerror = (error) => {
+              console.error("Audio playback error:", error);
+              messageElement.classList.remove("audio-playing");
+              this.currentAudio = null;
+            };
+
+            // Play the audio
+            audio.play().catch((error) => {
+              console.error("Error playing audio:", error);
+              messageElement.classList.remove("audio-playing");
+            });
+          } catch (error) {
+            console.error("TTS playback error:", error);
+          }
+        }
+
+        async previewVoice() {
+          try {
+            const previewText = `Hello, I'm ${this.selectedVoice}. This is how I sound.`;
+
+            const response = await fetch("/api/tts", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                text: previewText,
+                speed: this.speechSpeed,
+                max_length: 200,
+                voice: this.selectedVoice,
+                model: this.selectedModel,
+              }),
+            });
+
+            if (!response.ok) {
+              throw new Error("Voice preview failed");
+            }
+
+            const data = await response.json();
+            if (data.audio_base64) {
+              // Create a temporary element for preview playback
+              const tempElement = document.createElement("div");
+              this.playTTS(data.audio_base64, tempElement);
+            }
+          } catch (error) {
+            console.error("Voice preview error:", error);
+          }
+        }
+
+        addConsolidatedFunctionCallIndicator(functionCalls) {
+          // Filter out weather calls and count meaningful operations
+          const meaningfulCalls = functionCalls.filter((call) => {
+            const functionName = call.tool || call.function;
+            return (
+              functionName &&
+              functionName !== "get_weather" &&
+              functionName !== "get_current_date_time"
+            );
+          });
+
+          if (meaningfulCalls.length === 0) return;
+
+          const indicatorDiv = document.createElement("div");
+          indicatorDiv.className = "function-call-indicator";
+
+          let description = "🔍 ";
+
+          if (meaningfulCalls.length === 1) {
+            const call = meaningfulCalls[0];
+            const functionName = call.tool || call.function;
+            const args = call.arguments || {};
+
+            switch (functionName) {
+              case "search_hotels":
+                description += `Found hotels in ${args.destination}`;
+                break;
+              case "search_flights":
+                description += `Found flights from ${args.origin} to ${args.destination}`;
+                break;
+              case "get_local_activities":
+                description += `Found activities in ${args.destination}`;
+                break;
+              case "exchange_currency":
+                description += `Converted ${args.amount} ${args.from_currency} to ${args.to_currency}`;
+                break;
+              default:
+                description += `Completed ${functionName}`;
+            }
+          } else {
+            description += `Completed ${meaningfulCalls.length} searches`;
+          }
+
+          indicatorDiv.textContent = description;
+          this.chatMessages.appendChild(indicatorDiv);
+          this.scrollToBottom();
+        }
+
+        addFunctionCallIndicator(functionCall) {
+          const indicatorDiv = document.createElement("div");
+          indicatorDiv.className = "function-call-indicator";
+
+          const functionName = functionCall.tool || functionCall.function;
+          const args = functionCall.arguments || {};
+
+          // Handle undefined function names
+          if (!functionName) {
+            console.warn("Function call with undefined tool name:", functionCall);
+            indicatorDiv.textContent = "🔧 Calling unknown tool...";
+            this.chatMessages.appendChild(indicatorDiv);
+            this.scrollToBottom();
+            return;
+          }
+
+          let description = "";
+          switch (functionName) {
+            case "get_current_date_time":
+              description = `📅 Getting current date and time...`;
+              break;
+            case "search_hotels":
+              description = `🏨 Searching hotels in ${args.destination}...`;
+              break;
+            case "search_flights":
+              description = `✈️ Finding flights from ${args.origin} to ${args.destination}...`;
+              break;
+            case "get_weather":
+              // Don't show weather checking indicator in UI
+              return;
+            case "get_local_activities":
+              description = `🎭 Looking up activities in ${args.destination}...`;
+              break;
+            case "exchange_currency":
+              description = `💱 Converting ${args.amount} ${args.from_currency} to ${args.to_currency}...`;
+              break;
+            default:
+              description = `🔧 Calling ${functionName}...`;
+          }
+
+          indicatorDiv.textContent = description;
+          this.chatMessages.appendChild(indicatorDiv);
+          this.scrollToBottom();
+        }
+
+        addMemoryIndicator(message) {
+          const indicatorDiv = document.createElement("div");
+          indicatorDiv.className = "memory-indicator";
+          indicatorDiv.textContent = `🧠 ${message}`;
+          this.chatMessages.appendChild(indicatorDiv);
+          this.scrollToBottom();
+        }
+
+        formatMessage(content) {
+          // Configure marked for better rendering
+          if (typeof marked !== 'undefined') {
+            marked.setOptions({
+              breaks: true,  // Convert line breaks to <br>
+              gfm: true,     // GitHub Flavored Markdown
+              sanitize: false,  // We'll use DOMPurify for sanitization
+              smartLists: true,
+              smartypants: false,
+              xhtml: false,
+              highlight: function(code, lang) {
+                // Syntax highlighting with highlight.js if available
+                if (typeof hljs !== 'undefined' && lang && hljs.getLanguage(lang)) {
+                  try {
+                    return hljs.highlight(code, { language: lang }).value;
+                  } catch (err) {
+                    console.warn('Syntax highlighting failed:', err);
+                  }
+                }
+                return code; // Return original code if highlighting fails
+              }
+            });
+
+            try {
+              // Parse markdown to HTML
+              const html = marked.parse(content);
+              
+              // Sanitize the HTML to prevent XSS attacks
+              if (typeof DOMPurify !== 'undefined') {
+                const sanitized = DOMPurify.sanitize(html, {
+                  ALLOWED_TAGS: [
+                    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+                    'p', 'br', 'strong', 'em', 'b', 'i',
+                    'ul', 'ol', 'li', 'blockquote',
+                    'code', 'pre', 'a', 'hr',
+                    'table', 'thead', 'tbody', 'tr', 'th', 'td',
+                    'div', 'span'
+                  ],
+                  ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class', 'id']
+                });
+
+                // Apply syntax highlighting to any remaining code blocks
+                setTimeout(() => {
+                  if (typeof hljs !== 'undefined') {
+                    document.querySelectorAll('pre code').forEach((block) => {
+                      if (!block.classList.contains('hljs')) {
+                        hljs.highlightElement(block);
+                      }
+                    });
+                  }
+                }, 100);
+
+                return sanitized;
+              } else {
+                return html;
+              }
+            } catch (error) {
+              console.warn('Markdown parsing failed, falling back to basic formatting:', error);
+              // Fallback to basic formatting if marked.js fails
+              return this.basicFormatMessage(content);
+            }
+          } else {
+            console.warn('Marked.js not loaded, using basic formatting');
+            return this.basicFormatMessage(content);
+          }
+        }
+
+        basicFormatMessage(content) {
+          // Fallback basic formatting (original method)
+          return content
+            .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>") // Bold
+            .replace(/\*(.*?)\*/g, "<em>$1</em>") // Italic
+            .replace(/`(.*?)`/g, "<code>$1</code>") // Code
+            .replace(/^#### (.*$)/gm, "<h4>$1</h4>") // H4 Headers
+            .replace(/^### (.*$)/gm, "<h3>$1</h3>") // H3 Headers
+            .replace(/^## (.*$)/gm, "<h2>$1</h2>") // H2 Headers
+            .replace(/^# (.*$)/gm, "<h1>$1</h1>") // H1 Headers
+            .replace(/\n/g, "<br>") // Line breaks
+            .replace(/^- (.*$)/gm, "• $1"); // Bullet points
+        }
+
+        showTypingIndicator() {
+          this.typingIndicator.style.display = "block";
+          const textEl = this.typingIndicator.querySelector(".typing-text");
+          if (textEl) textEl.textContent = "TravelBot is thinking";
+          this.scrollToBottom();
+        }
+
+        updateTypingIndicator(text) {
+          this.typingIndicator.style.display = "block";
+          const textEl = this.typingIndicator.querySelector(".typing-text");
+          if (textEl) textEl.textContent = text;
+          this.scrollToBottom();
+        }
+
+        hideTypingIndicator() {
+          this.typingIndicator.style.display = "none";
+        }
+
+        scrollToBottom() {
+          this.chatMessages.scrollTop = this.chatMessages.scrollHeight;
+        }
+
+        toggleMessageSelection(messageElement) {
+          const isSelected = messageElement.getAttribute("data-selected") === "true";
+
+          if (isSelected) {
+            messageElement.classList.remove("selected");
+            messageElement.setAttribute("data-selected", "false");
+          } else {
+            messageElement.classList.add("selected");
+            messageElement.setAttribute("data-selected", "true");
+          }
+
+          this.updateExportControls();
+        }
+
+        updateExportControls() {
+          const selectedMessages = this.chatMessages.querySelectorAll(
+            '.message[data-selected="true"]'
+          );
+
+          if (selectedMessages.length > 0) {
+            this.exportControls.classList.add("show");
+            this.selectedCount.textContent = `${selectedMessages.length} message${
+              selectedMessages.length > 1 ? "s" : ""
+            } selected`;
+          } else {
+            this.exportControls.classList.remove("show");
+          }
+        }
+
+        getSelectedMessages() {
+          const selectedMessages = [];
+          const selectedElements = this.chatMessages.querySelectorAll(
+            '.message[data-selected="true"]'
+          );
+
+          selectedElements.forEach((messageElement) => {
+            const messageData = JSON.parse(messageElement.getAttribute("data-message"));
+            selectedMessages.push(messageData);
+          });
+
+          return selectedMessages;
+        }
+
+        async exportMessages(format) {
+          const selectedMessages = this.getSelectedMessages();
+
+          if (selectedMessages.length === 0) {
+            alert("Please select at least one message to export.");
+            return;
+          }
+
+          try {
+            const response = await fetch("/api/export", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                messages: selectedMessages,
+                format: format,
+              }),
+            });
+
+            if (!response.ok) {
+              throw new Error(`Export failed: ${response.statusText}`);
+            }
+
+            // Get filename from response headers or generate default
+            const contentDisposition = response.headers.get("Content-Disposition");
+            let filename = `chat_export_${new Date()
+              .toISOString()
+              .slice(0, 19)
+              .replace(/:/g, "-")}.${format === "excel" ? "xlsx" : "txt"}`;
+
+            if (contentDisposition) {
+              const filenameMatch = contentDisposition.match(/filename=(.+)/);
+              if (filenameMatch) {
+                filename = filenameMatch[1].replace(/"/g, "");
+              }
+            }
+
+            // Create blob and download
+            const blob = await response.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+
+            console.log(
+              `✅ Exported ${selectedMessages.length} messages to ${format.toUpperCase()}`
+            );
+          } catch (error) {
+            console.error("Export error:", error);
+            alert(`Failed to export messages: ${error.message}`);
+          }
+        }
+      }
+
+      // Global functions
+      function sendSuggestedMessage(message) {
+        if (window.chatbot) {
+          window.chatbot.sendMessage(message);
+        }
+      }
+
+      function exportSelected(format) {
+        if (window.chatbot) {
+          window.chatbot.exportMessages(format);
+        }
+      }
+
+      function toggleTTS() {
+        if (window.chatbot) {
+          window.chatbot.ttsEnabled = !window.chatbot.ttsEnabled;
+          const toggle = document.getElementById("ttsToggle");
+
+          if (window.chatbot.ttsEnabled) {
+            toggle.classList.add("active");
+            toggle.textContent = "🔊 Voice Response";
+          } else {
+            toggle.classList.remove("active");
+            toggle.textContent = "🔇 Voice Disabled";
+          }
+        }
+      }
+
+      function toggleMemory() {
+        if (window.chatbot) {
+          window.chatbot.memoryEnabled = !window.chatbot.memoryEnabled;
+          const toggle = document.getElementById("memoryToggle");
+
+          if (window.chatbot.memoryEnabled) {
+            toggle.classList.add("active");
+            toggle.textContent = "🧠 Use Memory";
+          } else {
+            toggle.classList.remove("active");
+            toggle.textContent = "🧠 Memory Off";
+          }
+        }
+      }
+
+      function toggleTTSControls() {
+        const ttsControls = document.getElementById("ttsControls");
+        const toggleButton = document.getElementById("ttsControlsToggle");
+
+        if (ttsControls.classList.contains("show")) {
+          ttsControls.classList.remove("show");
+          toggleButton.classList.remove("active");
+          toggleButton.textContent = "⚙️ Voice Settings";
+        } else {
+          ttsControls.classList.add("show");
+          toggleButton.classList.add("active");
+          toggleButton.textContent = "⚙️ Hide Settings";
+        }
+      }
+
+      function showKnowledgeSearch() {
+        const query = prompt("Search travel knowledge base:");
+        if (query) {
+          fetch(`/api/knowledge/search?query=${encodeURIComponent(query)}`)
+            .then((response) => response.json())
+            .then((data) => {
+              let message = `Knowledge search results for "${query}":\n\n`;
+              if (data.results.length > 0) {
+                data.results.forEach((result, index) => {
+                  message += `${index + 1}. **${result.title}** (${result.category})\n`;
+                  message += `   ${result.content}\n\n`;
+                });
+              } else {
+                message += "No results found.";
+              }
+
+              if (window.chatbot) {
+                window.chatbot.addMessage(message, "bot");
+              }
+            })
+            .catch((error) => {
+              console.error("Knowledge search error:", error);
+              alert("Failed to search knowledge base.");
+            });
+        }
+      }
+
+      // Initialize chatbot when page loads
+      document.addEventListener("DOMContentLoaded", () => {
+        // Check if markdown libraries are loaded
+        const checkLibraries = () => {
+          const markedLoaded = typeof marked !== 'undefined';
+          const purifyLoaded = typeof DOMPurify !== 'undefined';
+          const hljsLoaded = typeof hljs !== 'undefined';
+          
+          if (markedLoaded && purifyLoaded) {
+            console.log('✅ Core markdown libraries loaded successfully');
+            if (hljsLoaded) {
+              console.log('✅ Syntax highlighting library loaded');
+            } else {
+              console.log('⚠️ Syntax highlighting not available');
+            }
+            window.chatbot = new TravelChatbot();
+          } else {
+            const missing = [];
+            if (!markedLoaded) missing.push('Marked.js');
+            if (!purifyLoaded) missing.push('DOMPurify');
+            console.log(`⏳ Waiting for libraries: ${missing.join(', ')}`);
+            setTimeout(checkLibraries, 100);
+          }
+        };
+        
+        checkLibraries();
+      });
+    </script>
+  </body>
+</html>

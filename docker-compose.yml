@@ -1,0 +1,67 @@
+services:
+  travel-chatbot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      # Persist ChromaDB data
+      - chroma_data:/app/chroma_data
+      # Mount logs directory
+      - ./logs:/app/logs
+    environment:
+      # OpenAI API Configuration
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_MODEL_NAME=${OPENAI_MODEL_NAME:-gpt-4o-mini}
+
+      # Optional API Keys (for enhanced features)
+      - RAPIDAPI_KEY=${RAPIDAPI_KEY}
+      - AMADEUS_API_KEY=${AMADEUS_API_KEY}
+      - AMADEUS_API_SECRET=${AMADEUS_API_SECRET}
+      - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY}
+      - EXCHANGERATE_API_KEY=${EXCHANGERATE_API_KEY}
+      # ChromaDB Configuration
+      - CHROMA_DB_PATH=/app/chroma_data
+
+      # Application Configuration
+      - ENVIRONMENT=production
+      - LOG_LEVEL=INFO
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - travel-net
+
+  # Optional: Standalone ChromaDB service for more advanced setups
+  chromadb:
+    image: chromadb/chroma:latest
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_standalone_data:/chroma/chroma
+    environment:
+      - CHROMA_SERVER_HOST=0.0.0.0
+      - CHROMA_SERVER_PORT=8000
+      - PERSIST_DIRECTORY=/chroma/chroma
+    networks:
+      - travel-net
+    profiles:
+      - standalone-chroma
+
+  # Note: For production deployment, we use AWS ALB for load balancing and SSL termination
+  # No nginx service needed as ALB handles all routing and SSL
+
+volumes:
+  chroma_data:
+    driver: local
+  chroma_standalone_data:
+    driver: local
+
+networks:
+  travel-net:
+    driver: bridge
