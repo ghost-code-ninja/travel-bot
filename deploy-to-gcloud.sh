@@ -86,9 +86,9 @@ gcloud run deploy "${SERVICE_NAME}" \
   --platform managed \
   --allow-unauthenticated \
   --port 8000 \
-  --memory 512Mi \
+  --memory 2048Mi \
   --cpu 1 \
-  --min-instances 0 \
+  --min-instances 1 \
   --max-instances 3 \
   --concurrency 80 \
   --timeout 60 \
