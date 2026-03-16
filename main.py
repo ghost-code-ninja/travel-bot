@@ -5,6 +5,7 @@ Advanced travel chatbot with LangChain agents, tool decorators, persistent multi
 and real-time conversation management for comprehensive travel assistance.
 """
 
+import asyncio
 import base64
 import json
 import os
@@ -30,7 +31,7 @@ from fastapi.templating import Jinja2Templates
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
@@ -67,7 +68,7 @@ llm = ChatOpenAI(
     api_key=os.getenv("OPENAI_API_KEY"),
     model=os.getenv("OPENAI_MODEL_NAME", "gpt-4o-mini"),
     temperature=0.7,
-    max_tokens=1500
+    max_tokens=1500  # type: ignore
 )
 
 # OpenAI Client for TTS (uses standard OpenAI API)
@@ -84,7 +85,7 @@ chroma_client = chromadb.PersistentClient(path=chroma_db_path)
 openai_ef = embedding_functions.OpenAIEmbeddingFunction(
     api_key=os.getenv("OPENAI_API_KEY"),
     model_name="text-embedding-3-small"
-)
+)  # type: ignore
 
 # Memory optimization: Limit ChromaDB cache size
 os.environ["CHROMA_CACHE_SIZE"] = os.getenv("CHROMA_CACHE_SIZE", "50")  # Limit to 50 items
@@ -1305,7 +1306,11 @@ def create_travel_agent():
         get_local_activities,
         exchange_currency
     ]
-    return create_react_agent(llm, tools, prompt=TRAVEL_AGENT_SYSTEM_PROMPT)
+    return create_agent(
+        model=llm,
+        tools=tools,
+        system_prompt=TRAVEL_AGENT_SYSTEM_PROMPT
+    )
 
 
 # Single shared agent graph (stateless – per-session state is in the message list)
@@ -1388,7 +1393,7 @@ class PersistentMultiUserConversationManager:
             )
             
             history = []
-            if results and results.get('documents') and results['documents']:
+            if results and results.get('documents') and results['documents'] and results.get('metadatas') and results['metadatas']:
                 for i, doc in enumerate(results['documents'][0]):
                     metadata = results['metadatas'][0][i]
                     # Parse back the user and assistant messages
@@ -1628,117 +1633,131 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, conversation_id
     await manager.connect(websocket)
     try:
         while True:
-            data = await websocket.receive_text()
-            message_data = json.loads(data)
-            user_message = message_data.get("message", "")
-
-            if not user_message.strip():
-                continue
-
-            speech_speed = message_data.get("speech_speed", 1.0)
-            voice = message_data.get("voice", "alloy")
-            tts_model = message_data.get("tts_model", "tts-1")
-
-            # ── Prepare inputs ────────────────────────────────────────────
-            session_msgs = conversation_manager.get_session_messages(user_id, conversation_id)
-            context = conversation_manager.get_relevant_context(user_id, user_message)
-            enhanced_input = user_message
-            if context:
-                enhanced_input = f"{user_message}\n\nRelevant context from your knowledge and our previous conversations:{context}"
-            input_messages = list(session_msgs) + [HumanMessage(content=enhanced_input)]
-
-            # ── Stream events from the LangGraph agent ────────────────────
-            response_text = ""
-            tool_calls: List[Dict] = []
-            active_tool_calls: Dict[str, Dict] = {}  # id -> {name, args}
-
             try:
-                async for event in travel_agent.astream_events(
-                    {"messages": input_messages}, version="v2"
-                ):
-                    kind = event["event"]
+                # Add timeout to prevent hanging connections
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=300.0)  # 5 minute timeout
+                message_data = json.loads(data)
+                user_message = message_data.get("message", "")
 
-                    # Tool invocation started — notify UI immediately
-                    if kind == "on_tool_start":
-                        tool_name = event.get("name", "tool")
-                        tool_input = event.get("data", {}).get("input", {})
-                        run_id = event.get("run_id", "")
-                        active_tool_calls[run_id] = {"name": tool_name, "args": tool_input}
-                        await websocket.send_text(json.dumps({
-                            "type": "tool_start",
-                            "tool": tool_name,
-                            "timestamp": datetime.now().isoformat()
-                        }))
+                if not user_message.strip():
+                    continue
 
-                    # Tool finished — store result
-                    elif kind == "on_tool_end":
-                        run_id = event.get("run_id", "")
-                        tool_output = event.get("data", {}).get("output", "")
-                        tc = active_tool_calls.pop(run_id, {})
-                        if tc:
-                            tool_calls.append({
-                                "tool": tc["name"],
-                                "arguments": tc["args"],
-                                "result": tool_output if isinstance(tool_output, str) else str(tool_output)
-                            })
+                speech_speed = message_data.get("speech_speed", 1.0)
+                voice = message_data.get("voice", "alloy")
+                tts_model = message_data.get("tts_model", "tts-1")
 
-                    # LLM streaming token
-                    elif kind == "on_chat_model_stream":
-                        chunk = event.get("data", {}).get("chunk")
-                        if chunk and hasattr(chunk, "content") and chunk.content:
-                            # Only stream the final answer, not tool-call JSON blobs
-                            if not getattr(chunk, "tool_call_chunks", None):
-                                token = chunk.content
-                                response_text += token
-                                await websocket.send_text(json.dumps({
-                                    "type": "chunk",
-                                    "content": token,
-                                    "timestamp": datetime.now().isoformat()
-                                }))
+                # ── Prepare inputs ────────────────────────────────────────────
+                session_msgs = conversation_manager.get_session_messages(user_id, conversation_id)
+                context = conversation_manager.get_relevant_context(user_id, user_message)
+                enhanced_input = user_message
+                if context:
+                    enhanced_input = f"{user_message}\n\nRelevant context from your knowledge and our previous conversations:{context}"
+                input_messages = list(session_msgs) + [HumanMessage(content=enhanced_input)]
 
-            except Exception as stream_err:
-                # Fall back to non-streaming on error
-                print(f"Streaming error, falling back: {stream_err}")
-                response_text, tool_calls, _ = await process_chat_message_with_langchain(
-                    user_message, user_id, conversation_id, speech_speed, voice, tts_model
-                )
+                # ── Stream events from the LangGraph agent ────────────────────
+                response_text = ""
+                tool_calls: List[Dict] = []
+                active_tool_calls: Dict[str, Dict] = {}  # id -> {name, args}
+
+                try:
+                    async for event in travel_agent.astream_events(
+                        {"messages": input_messages}, version="v2"
+                    ):
+                        kind = event["event"]
+
+                        # Tool invocation started — notify UI immediately
+                        if kind == "on_tool_start":
+                            tool_name = event.get("name", "tool")
+                            tool_input = event.get("data", {}).get("input", {})
+                            run_id = event.get("run_id", "")
+                            active_tool_calls[run_id] = {"name": tool_name, "args": tool_input}
+                            await websocket.send_text(json.dumps({
+                                "type": "tool_start",
+                                "tool": tool_name,
+                                "timestamp": datetime.now().isoformat()
+                            }))
+
+                        # Tool finished — store result
+                        elif kind == "on_tool_end":
+                            run_id = event.get("run_id", "")
+                            tool_output = event.get("data", {}).get("output", "")
+                            tc = active_tool_calls.pop(run_id, {})
+                            if tc:
+                                tool_calls.append({
+                                    "tool": tc["name"],
+                                    "arguments": tc["args"],
+                                    "result": tool_output if isinstance(tool_output, str) else str(tool_output)
+                                })
+
+                        # LLM streaming token
+                        elif kind == "on_chat_model_stream":
+                            chunk = event.get("data", {}).get("chunk")
+                            if chunk and hasattr(chunk, "content") and chunk.content:
+                                # Only stream the final answer, not tool-call JSON blobs
+                                if not getattr(chunk, "tool_call_chunks", None):
+                                    token = chunk.content
+                                    response_text += token
+                                    await websocket.send_text(json.dumps({
+                                        "type": "chunk",
+                                        "content": token,
+                                        "timestamp": datetime.now().isoformat()
+                                    }))
+
+                except Exception as stream_err:
+                    # Fall back to non-streaming on error
+                    print(f"Streaming error, falling back: {stream_err}")
+                    response_text, tool_calls, _ = await process_chat_message_with_langchain(
+                        user_message, user_id, conversation_id, speech_speed, voice, tts_model
+                    )
+                    await websocket.send_text(json.dumps({
+                        "type": "response",
+                        "content": response_text,
+                        "user_id": user_id,
+                        "conversation_id": conversation_id,
+                        "function_calls": tool_calls,
+                        "audio_base64": None,
+                        "timestamp": datetime.now().isoformat()
+                    }))
+                    continue
+
+                # ── Persist session & ChromaDB ────────────────────────────────
+                key = f"{user_id}_{conversation_id}" if conversation_id else user_id
+                conversation_manager.session_messages[key] = list(session_msgs) + [
+                    HumanMessage(content=str(user_message)),
+                    AIMessage(content=str(response_text))
+                ]
+                
+                # Memory optimization: Clean up old messages
+                conversation_manager.cleanup_old_messages(user_id, conversation_id)
+                
+                conversation_manager.store_conversation(user_id, conversation_id, str(user_message), str(response_text), tool_calls)
+
+                # ── Generate TTS (after full text is assembled) ───────────────
+                audio_base64 = text_to_speech(response_text, max_length=200, speed=speech_speed, voice=voice, model=tts_model)
+
+                # ── Signal completion ─────────────────────────────────────────
                 await websocket.send_text(json.dumps({
-                    "type": "response",
-                    "content": response_text,
+                    "type": "done",
                     "user_id": user_id,
                     "conversation_id": conversation_id,
                     "function_calls": tool_calls,
-                    "audio_base64": None,
+                    "audio_base64": audio_base64,
                     "timestamp": datetime.now().isoformat()
                 }))
+
+            except asyncio.TimeoutError:
+                print(f"WebSocket timeout for user {user_id}, conversation {conversation_id}")
+                break
+            except json.JSONDecodeError as e:
+                print(f"JSON decode error for user {user_id}: {e}")
                 continue
-
-            # ── Persist session & ChromaDB ────────────────────────────────
-            key = f"{user_id}_{conversation_id}" if conversation_id else user_id
-            conversation_manager.session_messages[key] = list(session_msgs) + [
-                HumanMessage(content=str(user_message)),
-                AIMessage(content=str(response_text))
-            ]
-            
-            # Memory optimization: Clean up old messages
-            conversation_manager.cleanup_old_messages(user_id, conversation_id)
-            
-            conversation_manager.store_conversation(user_id, conversation_id, str(user_message), str(response_text), tool_calls)
-
-            # ── Generate TTS (after full text is assembled) ───────────────
-            audio_base64 = text_to_speech(response_text, max_length=200, speed=speech_speed, voice=voice, model=tts_model)
-
-            # ── Signal completion ─────────────────────────────────────────
-            await websocket.send_text(json.dumps({
-                "type": "done",
-                "user_id": user_id,
-                "conversation_id": conversation_id,
-                "function_calls": tool_calls,
-                "audio_base64": audio_base64,
-                "timestamp": datetime.now().isoformat()
-            }))
+            except Exception as e:
+                print(f"WebSocket error for user {user_id}: {e}")
+                break
 
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(websocket)
 
 @app.post("/api/chat")
@@ -1862,7 +1881,7 @@ async def search_knowledge(query: str, limit: int = 5):
         )
         
         knowledge_items = []
-        if results['documents']:
+        if results and results.get('documents') and results['documents'] and results.get('metadatas') and results['metadatas']:
             for i, doc in enumerate(results['documents'][0]):
                 metadata = results['metadatas'][0][i]
                 knowledge_items.append({
@@ -1870,7 +1889,7 @@ async def search_knowledge(query: str, limit: int = 5):
                     "content": doc,
                     "category": metadata.get("category", ""),
                     "region": metadata.get("region", ""),
-                    "similarity_score": 1 - results['distances'][0][i] if results['distances'] else 0
+                    "similarity_score": 1 - results['distances'][0][i] if results.get('distances') and results['distances'] else 0
                 })
         
         return {"query": query, "results": knowledge_items}
