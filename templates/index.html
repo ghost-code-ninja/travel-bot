@@ -914,8 +914,8 @@
           loadScript('https://cdn.jsdelivr.net/npm/dompurify@3.0.3/dist/purify.min.js', () => {
             loadScript('https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js', () => {
               loadCSS('https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/styles/github.min.css');
-              // Initialize chatbot after all libraries are loaded
-              initializeChatbot();
+              // Libraries loaded, utils.js will handle initialization
+              console.log('✅ External libraries loaded successfully');
             });
           });
         });

@@ -274,14 +274,10 @@ class TravelChatbot {
         this.ttsToggle.textContent = "🔇 Voice Disabled";
       }
 
-      // Update memory status
-      if (data.knowledge_base_entries > 0) {
-        this.memoryIndicator.classList.add("active");
-      } else {
-        this.memoryIndicator.classList.remove("active");
-      }
+      // Update memory status - memory is always enabled by default
+      this.memoryToggle.classList.add("active");
+      this.memoryToggle.textContent = "🧠 Use Memory";
 
-      console.log("System capabilities:", data);
     } catch (error) {
       console.error("Error checking capabilities:", error);
     }
