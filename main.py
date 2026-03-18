@@ -63,81 +63,130 @@ os.makedirs("static", exist_ok=True)
 # Mount static files
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-# LangChain OpenAI Client Setup
-llm = ChatOpenAI(
-    api_key=os.getenv("OPENAI_API_KEY"),
-    model=os.getenv("OPENAI_MODEL_NAME", "gpt-4o-mini"),
-    temperature=0.7,
-    max_tokens=1500  # type: ignore
-)
+# ===== LAZY INITIALIZATION SYSTEM =====
+# Global state for lazy-loaded resources
+_INIT_STATE = {
+    "clients_initialized": False,
+    "knowledge_base_initialized": False,
+    "tts_initialized": False,
+    "initialization_lock": asyncio.Lock()  # Prevent simultaneous init
+}
 
-# OpenAI Client for TTS (uses standard OpenAI API)
-openai_tts_client = OpenAI(
-    api_key=os.getenv("OPENAI_API_KEY")
-)
+# Lazy-loaded global clients (initialized to None, set during ensure_clients_initialized)
+llm = None
+openai_tts_client = None
+chroma_client = None
+openai_ef = None
+user_conversations_collection = None
+travel_knowledge_collection = None
+TTS_AVAILABLE = False
 
-# ChromaDB Setup for Vector Storage with memory optimization
-# Use environment variable for ChromaDB path or default to local directory
-chroma_db_path = os.getenv("CHROMA_DB_PATH", "./chroma_db")
-chroma_client = chromadb.PersistentClient(path=chroma_db_path)
+async def ensure_clients_initialized():
+    """Lazy initialize LLM and ChromaDB clients on first use"""
+    global llm, openai_tts_client, chroma_client, openai_ef, user_conversations_collection, travel_knowledge_collection
+    
+    if _INIT_STATE["clients_initialized"]:
+        return
+    
+    async with _INIT_STATE["initialization_lock"]:
+        # Double-check after acquiring lock
+        if _INIT_STATE["clients_initialized"]:
+            return
+            
+        try:
+            print("🚀 Initializing AI clients on first request...")
+            
+            # LangChain OpenAI Client Setup
+            llm = ChatOpenAI(
+                api_key=os.getenv("OPENAI_API_KEY"),
+                model=os.getenv("OPENAI_MODEL_NAME", "gpt-4o-mini"),
+                temperature=0.7,
+                max_tokens=1500  # type: ignore
+            )
+            
+            # OpenAI Client for TTS (uses standard OpenAI API)
+            openai_tts_client = OpenAI(
+                api_key=os.getenv("OPENAI_API_KEY")
+            )
+            
+            # ChromaDB Setup for Vector Storage with memory optimization
+            chroma_db_path = os.getenv("CHROMA_DB_PATH", "./chroma_db")
+            chroma_client = chromadb.PersistentClient(path=chroma_db_path)
+            
+            # Initialize OpenAI embedding function for ChromaDB with memory optimization
+            openai_ef = embedding_functions.OpenAIEmbeddingFunction(
+                api_key=os.getenv("OPENAI_API_KEY"),
+                model_name="text-embedding-3-small"
+            )  # type: ignore
+            
+            # Memory optimization: Limit ChromaDB cache size
+            os.environ["CHROMA_CACHE_SIZE"] = os.getenv("CHROMA_CACHE_SIZE", "50")  # Limit to 50 items
+            
+            # Create or get collections
+            try:
+                user_conversations_collection = chroma_client.create_collection(
+                    name="user_conversations_v2",
+                    embedding_function=openai_ef,  # type: ignore
+                    metadata={"description": "Multi-user conversation history and preferences"}
+                )
+            except Exception:
+                user_conversations_collection = chroma_client.get_collection(
+                    name="user_conversations_v2",
+                    embedding_function=openai_ef  # type: ignore
+                )
+            
+            try:
+                travel_knowledge_collection = chroma_client.create_collection(
+                    name="travel_knowledge",
+                    embedding_function=openai_ef,  # type: ignore
+                    metadata={"description": "Travel knowledge base and recommendations"}
+                )
+            except Exception:
+                travel_knowledge_collection = chroma_client.get_collection(
+                    name="travel_knowledge",
+                    embedding_function=openai_ef  # type: ignore
+                )
+            
+            _INIT_STATE["clients_initialized"] = True
+            print("✅ AI clients initialized")
+        except Exception as e:
+            print(f"❌ Error initializing clients: {e}")
+            raise
 
-# Initialize OpenAI embedding function for ChromaDB with memory optimization
-openai_ef = embedding_functions.OpenAIEmbeddingFunction(
-    api_key=os.getenv("OPENAI_API_KEY"),
-    model_name="text-embedding-3-small"
-)  # type: ignore
-
-# Memory optimization: Limit ChromaDB cache size
-os.environ["CHROMA_CACHE_SIZE"] = os.getenv("CHROMA_CACHE_SIZE", "50")  # Limit to 50 items
-
-# Create or get collections
-try:
-    user_conversations_collection = chroma_client.create_collection(
-        name="user_conversations_v2",
-        embedding_function=openai_ef,
-        metadata={"description": "Multi-user conversation history and preferences"}
-    )
-except Exception:
-    user_conversations_collection = chroma_client.get_collection(
-        name="user_conversations_v2",
-        embedding_function=openai_ef
-    )
-
-try:
-    travel_knowledge_collection = chroma_client.create_collection(
-        name="travel_knowledge",
-        embedding_function=openai_ef,
-        metadata={"description": "Travel knowledge base and recommendations"}
-    )
-except Exception:
-    travel_knowledge_collection = chroma_client.get_collection(
-        name="travel_knowledge",
-        embedding_function=openai_ef
-    )
-
-# Text-to-Speech Setup using OpenAI
-TTS_AVAILABLE = True
-
-def initialize_tts():
-    """Check TTS availability"""
-    global TTS_AVAILABLE
-    try:
-        # Test if OpenAI TTS client is properly configured
-        if not os.getenv("OPENAI_API_KEY"):
-            print("❌ OpenAI API key not found. TTS will be disabled.")
+async def ensure_tts_initialized():
+    """Lazy initialize TTS on first use"""
+    global TTS_AVAILABLE, openai_tts_client
+    
+    if _INIT_STATE["tts_initialized"]:
+        return
+    
+    async with _INIT_STATE["initialization_lock"]:
+        if _INIT_STATE["tts_initialized"]:
+            return
+            
+        try:
+            # First ensure clients are initialized
+            await ensure_clients_initialized()
+            
+            # Test if OpenAI TTS client is properly configured
+            if not os.getenv("OPENAI_API_KEY"):
+                print("❌ OpenAI API key not found. TTS will be disabled.")
+                TTS_AVAILABLE = False
+            else:
+                print("✅ OpenAI TTS initialized successfully")
+                TTS_AVAILABLE = True
+            _INIT_STATE["tts_initialized"] = True
+        except Exception as e:
+            print(f"❌ Error initializing OpenAI TTS: {e}")
+            print("TTS functionality will be disabled")
             TTS_AVAILABLE = False
-        else:
-            print("✅ OpenAI TTS initialized successfully")
-            TTS_AVAILABLE = True
-    except Exception as e:
-        print(f"❌ Error initializing OpenAI TTS: {e}")
-        print("TTS functionality will be disabled")
-        TTS_AVAILABLE = False
+            _INIT_STATE["tts_initialized"] = True
 
 def text_to_speech(text: str, max_length: int = 200, speed: float = 1.0, voice: str = "alloy", model: str = "tts-1") -> Optional[str]:
     """Convert text to speech using OpenAI TTS API and return base64 encoded audio"""
     try:        
-        if not TTS_AVAILABLE:
+        # Check if TTS is available (client initialized and API key present)
+        if not TTS_AVAILABLE or openai_tts_client is None:
             print("❌ TTS not available")
             return None
         
@@ -1188,12 +1237,22 @@ async def _mock_activities_data(destination: str, activity_type: str = "all") ->
 
 # Initialize knowledge base with travel information
 def initialize_knowledge_base():
-    """Initialize the knowledge base with travel information"""
+    """Initialize the knowledge base with travel information (lazy init)"""
+    global travel_knowledge_collection
+    
+    if _INIT_STATE["knowledge_base_initialized"]:
+        return
+        
     try:
+        # Ensure clients are initialized first (sync version)
+        if not _INIT_STATE["clients_initialized"]:
+            raise RuntimeError("Clients must be initialized first. Call ensure_clients_initialized()")
+        
         # Check if knowledge base already has data
         existing_data = travel_knowledge_collection.count()
         if existing_data > 0:
             print(f"📚 Knowledge base already initialized with {existing_data} entries")
+            _INIT_STATE["knowledge_base_initialized"] = True
             return
         
         print("📚 Initializing travel knowledge base...")
@@ -1210,10 +1269,27 @@ def initialize_knowledge_base():
                 ids=[f"knowledge_{idx}"]
             )
         
+        _INIT_STATE["knowledge_base_initialized"] = True
         print(f"✅ Knowledge base initialized with {len(travel_knowledge)} entries")
         
     except Exception as e:
         print(f"❌ Error initializing knowledge base: {e}")
+
+async def ensure_knowledge_base_initialized():
+    """Async wrapper to ensure knowledge base is initialized"""
+    # Ensure clients first
+    await ensure_clients_initialized()
+    
+    if _INIT_STATE["knowledge_base_initialized"]:
+        return
+    
+    async with _INIT_STATE["initialization_lock"]:
+        if _INIT_STATE["knowledge_base_initialized"]:
+            return
+            
+        # Run sync initialization in executor to avoid blocking
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(None, initialize_knowledge_base)
 
 # ===== LANGCHAIN AGENT SETUP =====
 
@@ -1297,6 +1373,10 @@ Remember: Always use the available tools to get real-time data, especially get_c
 
 def create_travel_agent():
     """Create a stateless LangGraph react agent for travel assistance"""
+    global llm
+    if llm is None:
+        raise RuntimeError("LLM not initialized. Call ensure_clients_initialized() first.")
+    
     tools = [
         get_current_date_time,
         parse_relative_date,
@@ -1313,8 +1393,16 @@ def create_travel_agent():
     )
 
 
-# Single shared agent graph (stateless – per-session state is in the message list)
-travel_agent = create_travel_agent()
+# Lazy-loaded agent (created on first use)
+travel_agent = None
+
+async def get_travel_agent():
+    """Get or create the travel agent, ensuring clients are initialized"""
+    global travel_agent
+    if travel_agent is None:
+        await ensure_clients_initialized()
+        travel_agent = create_travel_agent()
+    return travel_agent
 
 # ===== MULTI-USER PERSISTENT CONVERSATION MANAGEMENT =====
 
@@ -1500,11 +1588,7 @@ def cleanup_memory():
     except Exception as e:
         print(f"Memory cleanup error: {e}")
 
-# Initialize TTS and knowledge base on startup
-initialize_tts()
-initialize_knowledge_base()
-
-# Pydantic models
+# ===== PYDANTIC MODELS =====
 class ChatMessage(BaseModel):
     role: str = Field(..., description="Message role: user, assistant, or system")
     content: str = Field(..., description="Message content")
@@ -1538,6 +1622,9 @@ async def process_chat_message_with_langchain(message: str, user_id: str, conver
     """Process a chat message using LangGraph agent with persistent multi-user history"""
     
     try:
+        # Get the travel agent (lazy init if needed)
+        agent = await get_travel_agent()
+        
         # Get session message history (seeded from ChromaDB on first access)
         session_msgs = conversation_manager.get_session_messages(user_id, conversation_id)
 
@@ -1551,7 +1638,7 @@ async def process_chat_message_with_langchain(message: str, user_id: str, conver
         input_messages = list(session_msgs) + [HumanMessage(content=enhanced_input)]
 
         # Invoke the shared LangGraph agent
-        result = await travel_agent.ainvoke({"messages": input_messages})
+        result = await agent.ainvoke({"messages": input_messages})
         result_messages: List = result["messages"]
 
         # The final response is the last AIMessage that has no pending tool calls
@@ -1620,11 +1707,27 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 
+# ===== STARTUP/SHUTDOWN EVENTS FOR CLOUD RUN =====
+
+@app.on_event("startup")
+async def startup_event():
+    """Log when app is ready for requests (fast cold start)"""
+    print("✅ Travel Assistant API ready for requests (lazy initialization enabled)")
+    print("📱 Frontend available at /")
+    print("🔥 Cold start optimization: Services will initialize on first request")
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Clean up on shutdown"""
+    cleanup_memory()
+    print("🛑 Travel Assistant API shutting down")
+
 # ===== API ROUTES =====
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
-    """Serve the main chat interface"""
+    """Serve the main chat interface - loads immediately without initialization"""
+    # Frontend loads instantly - no blocking operations here
     return templates.TemplateResponse("index.html", {"request": request})
 
 @app.websocket("/ws/{user_id}/{conversation_id}")
@@ -1632,6 +1735,10 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, conversation_id
     """WebSocket endpoint for real-time streaming chat with multi-user support"""
     await manager.connect(websocket)
     try:
+        # Lazy initialize clients on first WebSocket connection
+        await ensure_clients_initialized()
+        await ensure_knowledge_base_initialized()
+        await ensure_tts_initialized()
         while True:
             try:
                 # Add timeout to prevent hanging connections
@@ -1655,12 +1762,13 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, conversation_id
                 input_messages = list(session_msgs) + [HumanMessage(content=enhanced_input)]
 
                 # ── Stream events from the LangGraph agent ────────────────────
+                agent = await get_travel_agent()  # Get agent (lazy init if needed)
                 response_text = ""
                 tool_calls: List[Dict] = []
                 active_tool_calls: Dict[str, Dict] = {}  # id -> {name, args}
 
                 try:
-                    async for event in travel_agent.astream_events(
+                    async for event in agent.astream_events(
                         {"messages": input_messages}, version="v2"
                     ):
                         kind = event["event"]
@@ -1752,10 +1860,15 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, conversation_id
                 print(f"JSON decode error for user {user_id}: {e}")
                 continue
             except Exception as e:
-                print(f"WebSocket error for user {user_id}: {e}")
+                # Only log non-disconnect errors (WebSocketDisconnect has its own handler)
+                error_str = str(e)
+                # Suppress normal close codes (1001 = "going away")
+                if "(1001" not in error_str and not isinstance(e, WebSocketDisconnect):
+                    print(f"WebSocket error for user {user_id}: {e}")
                 break
 
     except WebSocketDisconnect:
+        # Normal client disconnect - no error logging needed
         pass
     finally:
         manager.disconnect(websocket)
@@ -1766,6 +1879,11 @@ async def chat_api(request: ChatRequest):
     conversation_id = request.conversation_id or str(uuid.uuid4())
     
     try:
+        # Lazy initialize clients and knowledge base on first chat request
+        await ensure_clients_initialized()
+        await ensure_knowledge_base_initialized()
+        await ensure_tts_initialized()
+        
         response, tool_calls, audio_base64 = await process_chat_message_with_langchain(
             request.message, 
             request.user_id,
@@ -1790,6 +1908,9 @@ async def chat_api(request: ChatRequest):
 async def get_conversation(user_id: str, conversation_id: str):
     """Get conversation history for a specific user and conversation"""
     try:
+        # Ensure clients are initialized
+        await ensure_clients_initialized()
+        
         history = conversation_manager.get_conversation_history(user_id, conversation_id, limit=20)
         return {
             "user_id": user_id,
@@ -1814,6 +1935,9 @@ async def clear_conversation(user_id: str, conversation_id: str):
 async def get_user_conversations(user_id: str):
     """Get all conversations for a specific user"""
     try:
+        # Ensure clients are initialized
+        await ensure_clients_initialized()
+        
         results = user_conversations_collection.query(
             query_texts=["conversations"],
             n_results=100,
@@ -1875,6 +1999,9 @@ async def generate_tts(request: TTSRequest):
 async def search_knowledge(query: str, limit: int = 5):
     """Search travel knowledge base"""
     try:
+        # Ensure clients are initialized
+        await ensure_clients_initialized()
+        
         results = travel_knowledge_collection.query(
             query_texts=[query],
             n_results=limit
@@ -1901,6 +2028,9 @@ async def search_knowledge(query: str, limit: int = 5):
 async def get_stats():
     """Get system statistics"""
     try:
+        # Ensure clients are initialized
+        await ensure_clients_initialized()
+        
         # Get total conversations
         total_conversations = user_conversations_collection.count()
         
@@ -1951,6 +2081,42 @@ async def cleanup_memory_endpoint():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during cleanup: {str(e)}")
 
+@app.get("/api/warmup")
+async def warmup_services():
+    """
+    Endpoint to warm up AI services in the background.
+    Call this from the frontend while the UI is loading for faster first chat.
+    Non-blocking - returns immediately while initialization happens.
+    """
+    try:
+        # Trigger lazy initialization without blocking
+        asyncio.create_task(ensure_clients_initialized())
+        asyncio.create_task(ensure_knowledge_base_initialized())
+        asyncio.create_task(ensure_tts_initialized())
+        
+        return {
+            "status": "warmup_initiated",
+            "message": "Services are warming up in the background",
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        print(f"Warmup error: {e}")
+        return {
+            "status": "warmup_error",
+            "message": str(e),
+            "timestamp": datetime.now().isoformat()
+        }
+
+@app.get("/api/init-status")
+async def init_status():
+    """Check which services are initialized"""
+    return {
+        "clients_initialized": _INIT_STATE["clients_initialized"],
+        "knowledge_base_initialized": _INIT_STATE["knowledge_base_initialized"],
+        "tts_initialized": _INIT_STATE["tts_initialized"],
+        "timestamp": datetime.now().isoformat()
+    }
+
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""
@@ -1968,37 +2134,57 @@ async def health_check():
     }
 
 def start_server():
-    """Start the FastAPI server"""
+    """Start the FastAPI server optimized for Cloud Run"""
     if not os.getenv("OPENAI_API_KEY"):
         print("❌ ERROR: Missing OPENAI_API_KEY environment variable")
         print("Please add your OpenAI API key to the .env file")
         return
     
-    print("🧳 Starting Travel Assistant Chatbot with LangChain...")
-    print("🤖 LangChain Agents: Enabled")
-    print("💾 Persistent Storage: ChromaDB")
-    print("👥 Multi-User Support: Enabled")
-    print("🕐 Date Awareness: Enhanced")
-    
-    # Get port from environment variable (configurable for cloud deployment)
-    # Cloud Run automatically sets PORT, so we use that
+    # Get configuration from environment (Cloud Run compatible)
     port = int(os.getenv("PORT", "8000"))
+    environment = os.getenv("ENVIRONMENT", "development")
+    reload = environment == "development"
     
-    # Disable reload in production
-    reload = os.getenv("ENVIRONMENT", "development") == "development"
+    print("\n" + "="*60)
+    print("🚀 Travel Assistant Chatbot with LangChain")
+    print("="*60)
+    print("📊 Configuration:")
+    print(f"  • Port: {port}")
+    print(f"  • Environment: {environment}")
+    print(f"  • Mode: {('Development (reload enabled)' if reload else 'Production (Cloud Run)')}")
+    print("\n✨ Features:")
+    print("  ✓ LangChain Agents: Enabled")
+    print("  ✓ Persistent Storage: ChromaDB")
+    print("  ✓ Multi-User Support: Enabled")
+    print("  ✓ Lazy Initialization: Enabled (fast cold start)")
+    print("  ✓ Real-time Streaming: WebSocket + REST APIs")
+    print("  ✓ TTS Audio: OpenAI TTS API")
+    print("\n🚄 Cold Start Optimization:")
+    print("  • Frontend available immediately (< 100ms)")
+    print("  • AI services initialize on first request")
+    print("  • Scaled to 0 instances supported")
     
-    if reload:
-        print(f"💬 Chat Interface: http://localhost:{port}")
-        print(f"📖 API Documentation: http://localhost:{port}/docs")
-        print(f"🔧 Health Check: http://localhost:{port}/health")
+    if environment == "production" or environment == "cloud":
+        print(f"\n🌐 Cloud Run deployment detected")
+        print(f"  • Listening on 0.0.0.0:{port}")
+        print(f"  • No hot reload (production mode)")
     else:
-        print(f"🌐 Server starting on port {port} (Cloud Run)")
+        print(f"\n💬 Local development:")
+        print(f"  • Chat: http://localhost:{port}")
+        print(f"  • API Docs: http://localhost:{port}/docs")
+        print(f"  • Health: http://localhost:{port}/health")
+        print(f"  • Warmup: http://localhost:{port}/api/warmup")
     
+    print("="*60 + "\n")
+    
+    # Start server with optimal Cloud Run settings
     uvicorn.run(
         "main:app",
         host="0.0.0.0",
         port=port,
-        reload=reload
+        reload=reload,
+        log_level="info",
+        access_log=True  # Enable access logging for Cloud Run
     )
 
 if __name__ == "__main__":

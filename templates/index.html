@@ -2072,6 +2072,11 @@
 
       // Initialize chatbot when page loads
       document.addEventListener("DOMContentLoaded", () => {
+        // Trigger service warmup for faster first chat (non-blocking)
+        fetch('/api/warmup').then(r => r.json()).then(data => {
+          console.log('🔥 Services warming up in background:', data.message);
+        }).catch(e => console.log('Warmup initiated (non-critical)'));
+        
         // Check if markdown libraries are loaded
         const checkLibraries = () => {
           const markedLoaded = typeof marked !== 'undefined';
