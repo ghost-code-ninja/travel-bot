@@ -90,7 +90,7 @@ gcloud run deploy "${SERVICE_NAME}" \
   --memory 2048Mi \
   --cpu 2 \
   --min-instances 0 \
-  --max-instances 10 \
+  --max-instances 1 \
   --concurrency 80 \
   --timeout 3600 \
   --set-env-vars "OPENAI_MODEL_NAME=gpt-4o-mini,ENVIRONMENT=production,LOG_LEVEL=INFO,CHROMA_DB_PATH=/tmp/chroma_db" \
