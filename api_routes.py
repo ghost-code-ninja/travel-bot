@@ -215,7 +215,7 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, conversation_id
                 conversation_manager.store_conversation(user_id, conversation_id, str(user_message), str(response_text), tool_calls)
 
                 # ── Generate TTS (after full text is assembled) ───────────────
-                audio_base64 = text_to_speech(response_text, max_length=200, speed=speech_speed, voice=voice, model=tts_model)
+                audio_base64 = text_to_speech(response_text, max_length=2000, speed=speech_speed, voice=voice, model=tts_model)
 
                 # ── Signal completion ─────────────────────────────────────────
                 await websocket.send_text(json.dumps({

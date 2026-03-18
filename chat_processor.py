@@ -80,7 +80,7 @@ async def process_chat_message_with_langchain(
         conversation_manager.store_conversation(user_id, conversation_id, str(message), str(response), tool_calls)
 
         # Generate TTS audio
-        audio_base64 = text_to_speech(str(response), max_length=200, speed=speech_speed, voice=voice, model=tts_model)
+        audio_base64 = text_to_speech(str(response), max_length=2000, speed=speech_speed, voice=voice, model=tts_model)
 
         return str(response), tool_calls, audio_base64
 

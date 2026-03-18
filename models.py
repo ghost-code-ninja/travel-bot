@@ -36,6 +36,6 @@ class TTSRequest(BaseModel):
     """Request model for TTS API"""
     text: str = Field(..., description="Text to convert to speech")
     speed: float = Field(1.0, description="Speech speed multiplier (0.25-4.0, default: 1.0)")
-    max_length: int = Field(200, description="Maximum text length (default: 200)")
+    max_length: int = Field(2000, description="Maximum text length (default: 2000)")
     voice: str = Field("alloy", description="Voice selection: alloy, echo, fable, onyx, nova, shimmer")
     model: str = Field("tts-1", description="TTS model: tts-1 (fast) or tts-1-hd (high quality)")
