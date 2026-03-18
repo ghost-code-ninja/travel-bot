@@ -186,3 +186,8 @@ def get_openai_tts_client():
     if openai_tts_client is None:
         raise RuntimeError("OpenAI TTS client not initialized. Call ensure_clients_initialized() first.")
     return openai_tts_client
+
+
+def is_tts_available():
+    """Check if TTS is available and initialized"""
+    return _INIT_STATE["tts_initialized"]

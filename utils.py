@@ -6,18 +6,26 @@ import gc
 import os
 import psutil
 from typing import Optional
-from initialization import openai_tts_client, TTS_AVAILABLE
+from initialization import get_openai_tts_client, is_tts_available
 
 
-def text_to_speech(text: str, max_length: int = 200, speed: float = 1.0, 
+def text_to_speech(text: str, max_length: int = 2000, speed: float = 1.0, 
                    voice: str = "alloy", model: str = "tts-1") -> Optional[str]:
     """Convert text to speech using OpenAI TTS API and return base64 encoded audio"""
     try:
-        if not TTS_AVAILABLE or openai_tts_client is None:
-            print("❌ TTS not available")
+        # Check if TTS is available (must have been initialized via ensure_tts_initialized)
+        if not is_tts_available():
+            print("❌ TTS not available - ensure_tts_initialized() was not called")
+            return None
+        
+        try:
+            openai_tts_client = get_openai_tts_client()
+        except RuntimeError as e:
+            print(f"❌ TTS error: {e}")
             return None
 
-        # Truncate text if too long
+        # Truncate text if too long (max 2000 chars = ~30-40 seconds of speech)
+        # OpenAI TTS API limit is 4096 chars, but 2000 is good for conversation
         if len(text) > max_length:
             text = text[:max_length] + "..."
 
