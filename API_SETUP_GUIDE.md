@@ -27,25 +27,21 @@ This guide will help you register for all the free travel APIs used in TravelBot
 
 ---
 
-### 2. Amadeus API (for Flight Search)
+### 2. FlightAPI.io (for Flight Search)
 
 **Purpose**: Search for real flight options and pricing
-**Free Tier**: 2,000 requests/month
+**Free Tier**: Generous free tier for development
 
 **Registration Steps**:
 
-1. Visit: https://developers.amadeus.com/
-2. Click "Sign Up" and create a free account
+1. Visit: https://flightapi.io/
+2. Sign up for a free account
 3. Verify your email address
-4. Go to "My Apps" → "Create New App"
-5. Name your app (e.g., "TravelBot")
-6. Select "Self-Service" API
-7. Copy your API Key and API Secret
+4. Copy your API key from the dashboard
 
 **Required Credentials**:
 
-- `AMADEUS_API_KEY`: Your Amadeus API Key
-- `AMADEUS_API_SECRET`: Your Amadeus API Secret
+- `FLIGHTAPI_API_KEY`: Your FlightAPI.io API key
 
 ---
 
@@ -125,9 +121,8 @@ RAPIDAPI_KEY=your_rapidapi_key_here
 # ExchangeRate-API (for currency conversion with VND support)
 EXCHANGERATE_API_KEY=your_exchangerate_api_key_here
 
-# Amadeus API (for flight search)
-AMADEUS_API_KEY=your_amadeus_api_key_here
-AMADEUS_API_SECRET=your_amadeus_api_secret_here
+# FlightAPI.io (for flight search)
+FLIGHTAPI_API_KEY=your_flightapi_api_key_here
 
 # OpenWeatherMap API (for weather data)
 OPENWEATHER_API_KEY=your_openweather_api_key_here
@@ -158,7 +153,7 @@ The system will automatically:
 | -------------------- | -------------------- | ------------------- |
 | RapidAPI/Booking.com | 1,000 requests/month | Hotel search        |
 | ExchangeRate-API     | 2,000 requests/month | Currency conversion |
-| Amadeus              | 2,000 requests/month | Flight search       |
+| FlightAPI.io         | Generous free tier   | Flight search       |
 | OpenWeatherMap       | 1,000 requests/day   | Weather data        |
 | Foursquare           | 1,000 requests/day   | Local activities    |
 
@@ -190,7 +185,7 @@ The system will automatically:
 
 **Common Issues**:
 
-- **Amadeus**: Make sure to use the test environment URLs initially
+- **FlightAPI.io**: Ensure your API key is active in the dashboard
 - **RapidAPI**: Ensure you've subscribed to the Booking.com API specifically
 - **OpenWeatherMap**: API keys may take up to 10 minutes to activate
 - **Foursquare**: Make sure to use the v3 API endpoints
