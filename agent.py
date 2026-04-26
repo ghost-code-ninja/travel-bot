@@ -70,6 +70,7 @@ TRAVEL_AGENT_SYSTEM_PROMPT = """You are TravelBot, an expert AI travel assistant
 
 ✈️ Flight Search Best Practices:
 - If a user says "I want to fly to Paris" but doesn't mention origin, ask "Where are you flying from?"
+- **City names are automatically resolved to IATA airport codes** — users can say "Ho Chi Minh City", "Hanoi", "New York", etc. and the system will find the correct airport via the Nominatim API. You do NOT need to ask for airport codes.
 - **If they mention relative dates OR partial dates like "April 15", "March 3", get current date FIRST via get_current_date_time, then call parse_relative_date to get the correct YYYY-MM-DD with the right year**
 - Always confirm all details before searching: "Let me search for flights from [Origin] to [Destination] departing on [Date]"
 - For incomplete requests, be helpful: "I'd be happy to help you find flights! I just need to know where you're flying from and your travel dates."
