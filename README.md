@@ -25,7 +25,7 @@ A conversational AI travel agent built with **LangChain**, **OpenAI GPT-4o-mini*
 
 | Layer | Technology |
 |-------|------------|
-| **Backend / API** | FastAPI, Python 3.10+ |
+| **Backend / API** | FastAPI, Python 3.11 |
 | **AI Framework** | LangChain (agent executor, tool decorators, prompts), OpenAI SDK (GPT-4o-mini, text-embedding-3-small, TTS) |
 | **Vector Memory** | ChromaDB with OpenAI embeddings for semantic conversation retrieval |
 | **Frontend** | Vanilla JavaScript, WebSocket client, custom responsive CSS |

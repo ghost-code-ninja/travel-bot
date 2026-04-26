@@ -14,6 +14,7 @@ import json
 import os
 import uuid
 import warnings
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Dict, List, Optional
 
@@ -39,11 +40,26 @@ from conversation import conversation_manager, get_memory_usage, cleanup_memory
 from utils import text_to_speech
 from chat_processor import process_chat_message_with_langchain
 
+# ===== LIFESPAN CONTEXT MANAGER =====
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager for startup and shutdown events"""
+    # Startup
+    print("✅ Travel Assistant API ready for requests (lazy initialization enabled)")
+    print("📱 Frontend available at /")
+    print("🔥 Cold start optimization: Services will initialize on first request")
+    yield
+    # Shutdown
+    cleanup_memory()
+    print("🛑 Travel Assistant API shutting down")
+
 # FastAPI app - created externally
 app = FastAPI(
     title="Travel Assistant Chatbot with LangChain",
     description="AI-powered travel assistant with LangChain agents, real-time chat, hotel booking, flight search, and weather information",
-    version="3.0.0"
+    version="3.0.0",
+    lifespan=lifespan
 )
 
 # Setup templates and static files
@@ -78,30 +94,13 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 
-# ===== STARTUP / SHUTDOWN EVENTS =====
-
-@app.on_event("startup")
-async def startup_event():
-    """Log when app is ready for requests (fast cold start)"""
-    print("✅ Travel Assistant API ready for requests (lazy initialization enabled)")
-    print("📱 Frontend available at /")
-    print("🔥 Cold start optimization: Services will initialize on first request")
-
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Clean up on shutdown"""
-    cleanup_memory()
-    print("🛑 Travel Assistant API shutting down")
-
-
 # ===== API ROUTES =====
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
     """Serve the main chat interface - loads immediately without initialization"""
     # Frontend loads instantly - no blocking operations here
-    return templates.TemplateResponse("index.html", {"request": request})
+    return templates.TemplateResponse(request=request, name="index.html")
 
 
 @app.websocket("/ws/{user_id}/{conversation_id}")

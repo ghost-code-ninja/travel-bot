@@ -4,6 +4,12 @@ This guide covers deploying the TravelBot application to various cloud platforms
 
 ## Quick Start
 
+### Prerequisites
+
+- **Python 3.11** (matching the production Dockerfile)
+- Git
+- pip (Python package installer)
+
 ### 1. Environment Setup
 
 Create a `.env` file with your API keys:
