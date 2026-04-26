@@ -19,5 +19,3 @@ langgraph>=0.3.0
 gunicorn>=21.2.0
 # Memory optimization dependencies
 psutil>=5.9.0
-# Flight search dependencies
-amadeus>=7.0.0

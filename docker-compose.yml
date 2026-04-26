@@ -17,8 +17,7 @@ services:
 
       # Optional API Keys (for enhanced features)
       - RAPIDAPI_KEY=${RAPIDAPI_KEY}
-      - AMADEUS_API_KEY=${AMADEUS_API_KEY}
-      - AMADEUS_API_SECRET=${AMADEUS_API_SECRET}
+      - FLIGHTAPI_API_KEY=${FLIGHTAPI_API_KEY}
       - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY}
       - EXCHANGERATE_API_KEY=${EXCHANGERATE_API_KEY}
       # ChromaDB Configuration
