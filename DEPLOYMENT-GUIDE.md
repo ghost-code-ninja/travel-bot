@@ -4,6 +4,12 @@ This guide covers deploying the TravelBot application to various cloud platforms
 
 ## Quick Start
 
+### Prerequisites
+
+- **Python 3.11** (matching the production Dockerfile)
+- Git
+- pip (Python package installer)
+
 ### 1. Environment Setup
 
 Create a `.env` file with your API keys:
@@ -15,8 +21,7 @@ OPENAI_MODEL_NAME=gpt-4o-mini
 
 # Optional - for enhanced features
 RAPIDAPI_KEY=your_rapidapi_key_here
-AMADEUS_API_KEY=your_amadeus_key_here
-AMADEUS_API_SECRET=your_amadeus_secret_here
+FLIGHTAPI_API_KEY=your_flightapi_key_here
 OPENWEATHER_API_KEY=your_openweather_key_here
 EXCHANGERATE_API_KEY=your_exchangerate_key_here
 

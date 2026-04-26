@@ -70,8 +70,7 @@ store_secret() {
 if [ -f .env ]; then
   source .env
   [ -n "$OPENAI_API_KEY" ]       && store_secret "OPENAI_API_KEY"       "$OPENAI_API_KEY"
-  [ -n "$AMADEUS_API_KEY" ]      && store_secret "AMADEUS_API_KEY"      "$AMADEUS_API_KEY"
-  [ -n "$AMADEUS_API_SECRET" ]   && store_secret "AMADEUS_API_SECRET"   "$AMADEUS_API_SECRET"
+  [ -n "$FLIGHTAPI_API_KEY" ] && store_secret "FLIGHTAPI_API_KEY" "$FLIGHTAPI_API_KEY"
   [ -n "$RAPIDAPI_KEY" ]         && store_secret "RAPIDAPI_KEY"         "$RAPIDAPI_KEY"
   [ -n "$OPENWEATHER_API_KEY" ]  && store_secret "OPENWEATHER_API_KEY"  "$OPENWEATHER_API_KEY"
   [ -n "$EXCHANGERATE_API_KEY" ] && store_secret "EXCHANGERATE_API_KEY" "$EXCHANGERATE_API_KEY"
@@ -94,7 +93,7 @@ gcloud run deploy "${SERVICE_NAME}" \
   --concurrency 80 \
   --timeout 3600 \
   --set-env-vars "OPENAI_MODEL_NAME=gpt-4o-mini,ENVIRONMENT=production,LOG_LEVEL=INFO,CHROMA_DB_PATH=/tmp/chroma_db" \
-  --set-secrets "OPENAI_API_KEY=OPENAI_API_KEY:latest,AMADEUS_API_KEY=AMADEUS_API_KEY:latest,AMADEUS_API_SECRET=AMADEUS_API_SECRET:latest,RAPIDAPI_KEY=RAPIDAPI_KEY:latest,OPENWEATHER_API_KEY=OPENWEATHER_API_KEY:latest,EXCHANGERATE_API_KEY=EXCHANGERATE_API_KEY:latest"
+  --set-secrets "OPENAI_API_KEY=OPENAI_API_KEY:latest,FLIGHTAPI_API_KEY=FLIGHTAPI_API_KEY:latest,RAPIDAPI_KEY=RAPIDAPI_KEY:latest,OPENWEATHER_API_KEY=OPENWEATHER_API_KEY:latest,EXCHANGERATE_API_KEY=EXCHANGERATE_API_KEY:latest"
 
 echo ""
 echo "==> Done! Your app is live at:"
