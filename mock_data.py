@@ -165,7 +165,7 @@ async def _mock_flight_search(origin: str, destination: str, departure_date: str
         },
         "booking_note": "Click on any of the booking links above to compare prices and book your preferred flight directly with the airline or travel agency.",
         "data_type": "mock",
-        "note": "This is mock flight data. Configure AMADEUS_API_KEY and AMADEUS_API_SECRET for real flight data."
+        "note": "This is mock flight data. Configure FLIGHTAPI_API_KEY for real flight data."
     }
     
     if return_date:
