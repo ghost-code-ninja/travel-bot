@@ -9,10 +9,11 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 from langchain_core.tools import tool
 import httpx
-from amadeus import Client
 
+from airport_data import resolve_city_to_airport
 from mock_data import (
     _mock_hotel_search,
+    _mock_flight_search,
     _mock_weather_data,
     _mock_activities_data,
 )
@@ -151,13 +152,109 @@ async def search_hotels(destination: str, check_in: str, check_out: str, guests:
         return await _mock_hotel_search(destination, check_in, check_out, guests)
 
 
+async def _real_flight_search(origin_code: str, destination_code: str, departure_date: str, return_date: Optional[str] = None) -> Optional[str]:
+    """Search real flight data via FlightAPI.io. Returns JSON string or None on failure."""
+    api_key = os.getenv("FLIGHTAPI_API_KEY")
+    if not api_key:
+        return None
+
+    try:
+        # Convert date from YYYY-MM-DD to YYYYMMDD format
+        date_formatted = departure_date.replace("-", "")
+        return_date_formatted = return_date.replace("-", "") if return_date else None
+        async with httpx.AsyncClient() as client:
+            # --- Outbound flights ---
+            outbound_flights = []
+            out_resp = await client.get(
+                f"https://api.flightapi.io/trackbyroute/{api_key}?date={date_formatted}&airport1={origin_code}&airport2={destination_code}",
+                timeout=15,
+            )
+            
+            if out_resp.status_code == 200:
+                out_data = out_resp.json()
+                flights_data = out_data if isinstance(out_data, list) else out_data.get("flights", [])
+                for flight in flights_data[:5]:
+                    outbound_flights.append({
+                        "airline": flight.get("Airline", flight.get("airlineName", "")),
+                        "flight_number": flight.get("FlightNumber", flight.get("flightNumber", "")),
+                        "departure_time": flight.get("DepartureTime", flight.get("departureTime", "")),
+                        "arrival_time": flight.get("ArrivalTime", flight.get("arrivalTime", "")),
+                        "status": flight.get("Status", ""),
+                        "operated_by": flight.get("Operated By", flight.get("operatedBy", "")),
+                    })
+            else:
+                print(f"FlightAPI outbound error: {out_resp.status_code} {out_resp.text}")
+
+            # --- Return flights ---
+            return_flights = []
+            if return_date:
+                ret_url = f"https://api.flightapi.io/trackbyroute/{api_key}?date={return_date_formatted}&airport1={destination_code}&airport2={origin_code}"
+                ret_resp = await client.get(ret_url, timeout=15)
+                
+                if ret_resp.status_code == 200:
+                    ret_data = ret_resp.json()
+                    flights_data = ret_data if isinstance(ret_data, list) else ret_data.get("flights", [])
+                    for flight in flights_data[:5]:
+                        return_flights.append({
+                            "airline": flight.get("Airline", flight.get("airlineName", "")),
+                            "flight_number": flight.get("FlightNumber", flight.get("flightNumber", "")),
+                            "departure_time": flight.get("DepartureTime", flight.get("departureTime", "")),
+                            "arrival_time": flight.get("ArrivalTime", flight.get("arrivalTime", "")),
+                            "status": flight.get("Status", ""),
+                            "operated_by": flight.get("Operated By", flight.get("operatedBy", "")),
+                        })
+                else:
+                    print(f"FlightAPI return error: {ret_resp.status_code} {ret_resp.text}")
+
+            if not outbound_flights:
+                return None
+
+            result = {
+                "origin": origin_code,
+                "destination": destination_code,
+                "departure_date": departure_date,
+                "outbound_flights": outbound_flights,
+                "booking_links": {
+                    "expedia": f"https://www.expedia.com/Flights-Search?trip=oneway&leg1=from:{origin_code},to:{destination_code},departure:{departure_date}",
+                    "kayak": f"https://www.kayak.com/flights/{origin_code}-{destination_code}/{departure_date}",
+                    "google_flights": f"https://www.google.com/travel/flights?q=Flights%20from%20{origin_code}%20to%20{destination_code}%20on%20{departure_date}",
+                    "skyscanner": f"https://www.skyscanner.com/transport/flights/{origin_code.lower()}/{destination_code.lower()}/{departure_date.replace('-', '')}",
+                    "momondo": f"https://www.momondo.com/flight-search/{origin_code}-{destination_code}/{departure_date}",
+                },
+                "booking_note": "Click on any of the booking links above to compare prices and book your preferred flight directly with the airline or travel agency.",
+                "data_type": "real",
+                "source": "FlightAPI.io"
+            }
+
+            if return_date:
+                result["return_date"] = return_date
+                result["return_flights"] = return_flights
+                result["booking_links"] = {
+                    "expedia": f"https://www.expedia.com/Flights-Search?trip=roundtrip&leg1=from:{origin_code},to:{destination_code},departure:{departure_date}&leg2=from:{destination_code},to:{origin_code},departure:{return_date}",
+                    "kayak": f"https://www.kayak.com/flights/{origin_code}-{destination_code}/{departure_date}/{return_date}",
+                    "google_flights": f"https://www.google.com/travel/flights?q=Flights%20from%20{origin_code}%20to%20{destination_code}%20on%20{departure_date}%20returning%20{return_date}",
+                    "skyscanner": f"https://www.skyscanner.com/transport/flights/{origin_code.lower()}/{destination_code.lower()}/{departure_date.replace('-', '')}/{return_date.replace('-', '')}",
+                    "momondo": f"https://www.momondo.com/flight-search/{origin_code}-{destination_code}/{departure_date}/{return_date}",
+                }
+
+            return json.dumps(result)
+
+    except Exception as e:
+        print(f"FlightAPI flight search error: {e}")
+        return None
+
+
 @tool
 async def search_flights(origin: str, destination: str, departure_date: str, return_date: Optional[str] = None) -> str:
-    """Search for flights between two cities with departure and optional return dates using Amadeus Python library.
+    """Search for flights between two cities with departure and optional return dates.
+    
+    Airport lookup: uses OpenStreetMap Nominatim API first, then offline database fallback.
+    Flight data: returns representative sample data with real booking links to
+    Expedia, Kayak, Google Flights, Skyscanner, and Momondo.
     
     Args:
-        origin: Origin city or airport (required - where you're flying FROM)
-        destination: Destination city or airport (required - where you're flying TO)
+        origin: Origin city or airport (required - where you're flying FROM). City names are auto-resolved to IATA codes.
+        destination: Destination city or airport (required - where you're flying TO). City names are auto-resolved to IATA codes.
         departure_date: Departure date in YYYY-MM-DD format
         return_date: Return date in YYYY-MM-DD format (optional for round trip)
     """
@@ -207,207 +304,31 @@ async def search_flights(origin: str, destination: str, departure_date: str, ret
         except ValueError as e:
             raise ValueError(f"Invalid return date format: {return_date}. Please use YYYY-MM-DD format for the return date. Example: '2025-08-01' for August 1, 2025")
     
-    amadeus_key = os.getenv("AMADEUS_API_KEY")
-    amadeus_secret = os.getenv("AMADEUS_API_SECRET")
+    # Resolve airport codes via API-first lookup (Nominatim -> offline DB)
+    try:
+        origin_code = await resolve_city_to_airport(origin)
+        destination_code = await resolve_city_to_airport(destination)
+    except ValueError as ve:
+        raise ValueError(str(ve))
     
-    if not amadeus_key or not amadeus_secret:
-        raise ValueError("Amadeus API credentials not configured. Please set AMADEUS_API_KEY and AMADEUS_API_SECRET environment variables.")
-    
-    # Initialize Amadeus client
-    amadeus = Client(
-        client_id=amadeus_key,
-        client_secret=amadeus_secret
-    )
-    
-    # Helper function to get airport code from city name
-    def get_airport_code(city_name: str) -> str:
-        """Convert city name to airport code with common city mappings"""
-        # Common city to airport code mappings
-        city_mappings = {
-            # Vietnam
-            "ho chi minh city": "SGN",
-            "hcmc": "SGN", 
-            "saigon": "SGN",
-            "hanoi": "HAN",
-            "da nang": "DAD",
-            "hue": "HUI",
-            "nha trang": "CXR",
-            "dalat": "DLI",
-            "can tho": "VCA",
-            "vung tau": "VCS",
-            
-            # Major international cities
-            "new york": "JFK",
-            "ny": "JFK",
-            "los angeles": "LAX",
-            "la": "LAX",
-            "london": "LHR",
-            "paris": "CDG",
-            "tokyo": "HND",
-            "shanghai": "PVG",
-            "beijing": "PEK",
-            "bangkok": "BKK",
-            "singapore": "SIN",
-            "seoul": "ICN",
-            "dubai": "DXB",
-            "sydney": "SYD",
-            "melbourne": "MEL",
-            "toronto": "YYZ",
-            "vancouver": "YVR",
-            "mumbai": "BOM",
-            "delhi": "DEL",
-            "moscow": "SVO",
-            "berlin": "BER",
-            "madrid": "MAD",
-            "rome": "FCO",
-            "amsterdam": "AMS",
-            "zurich": "ZRH",
-            "frankfurt": "FRA",
-            "chicago": "ORD",
-            "san francisco": "SFO",
-            "boston": "BOS",
-            "washington dc": "IAD",
-            "dallas": "DFW",
-            "miami": "MIA",
-            "atlanta": "ATL",
-            "las vegas": "LAS",
-            "orlando": "MCO",
-            "houston": "IAH",
-            "philadelphia": "PHL",
-            "phoenix": "PHX",
-            "seattle": "SEA",
-            "denver": "DEN",
-            "minneapolis": "MSP",
-            "portland": "PDX",
-            "salt lake city": "SLC",
-            "honolulu": "HNL",
-            "anchorage": "ANC",
-            "guam": "GUM",
-            "saipan": "SPN"
-        }
-        
-        # Clean and normalize city name
-        normalized_city = city_name.lower().strip()
-        
-        # Check if it's already an airport code (3 letters)
-        if len(normalized_city) == 3 and normalized_city.isalpha():
-            return normalized_city.upper()
-        
-        # Check city mappings
-        if normalized_city in city_mappings:
-            return city_mappings[normalized_city]
-        
-        # Try partial matches for common patterns
-        for key, code in city_mappings.items():
-            if key in normalized_city or normalized_city in key:
-                return code
-        
-        # Fall back to first 3 letters if no mapping found
-        return city_name[:3].upper().strip()
-    
-    # Get airport codes
-    origin_code = get_airport_code(origin)
-    destination_code = get_airport_code(destination)
-    
-    # Validate airport codes
+    # Validate resolved airport codes
     if len(origin_code) != 3 or not origin_code.isalpha():
-        raise ValueError(f"Invalid origin airport code: '{origin_code}'. Please provide a valid city name or airport code. For example: 'Ho Chi Minh City' or 'SGN'")
+        raise ValueError(
+            f"Invalid origin airport code resolved: '{origin_code}' for '{origin}'. "
+            f"Please provide a valid 3-letter IATA code (e.g., 'SGN') or a major city name."
+        )
     
     if len(destination_code) != 3 or not destination_code.isalpha():
-        raise ValueError(f"Invalid destination airport code: '{destination_code}'. Please provide a valid city name or airport code. For example: 'Hanoi' or 'HAN'")
+        raise ValueError(
+            f"Invalid destination airport code resolved: '{destination_code}' for '{destination}'. "
+            f"Please provide a valid 3-letter IATA code (e.g., 'HAN') or a major city name."
+        )
     
-    # Search for flight offers
-    search_params = {
-        "originLocationCode": origin_code,
-        "destinationLocationCode": destination_code,
-        "departureDate": departure_date,
-        "adults": 1,
-        "max": 5
-    }
-    
-    if return_date:
-        search_params["returnDate"] = return_date
-    
-    try:
-        # Use Amadeus Python library to search flights
-        flight_offers = amadeus.shopping.flight_offers_search.get(**search_params)
-    
-    except Exception as e:
-        raise ValueError(f"Flight search failed: {str(e)}. This could be due to invalid airport codes, dates, or API issues. Please check your input and try again.")
-    
-    # Parse flight results
-    outbound_flights = []
-    return_flights = []
-    
-    for offer in flight_offers.data[:3]:
-        itineraries = offer.get("itineraries", [])
-        
-        if len(itineraries) > 0:
-            outbound = itineraries[0]
-            segments = outbound.get("segments", [])
-            
-            if segments:
-                first_segment = segments[0]
-                last_segment = segments[-1]
-                
-                flight_info = {
-                    "airline": first_segment.get("carrierCode", "Unknown"),
-                    "flight_number": f"{first_segment.get('carrierCode', 'XX')}{first_segment.get('number', '000')}",
-                    "departure_time": first_segment.get("departure", {}).get("at", "")[-8:-3],
-                    "arrival_time": last_segment.get("arrival", {}).get("at", "")[-8:-3],
-                    "price": float(offer.get("price", {}).get("total", "0")),
-                    "duration": outbound.get("duration", ""),
-                    "stops": len(segments) - 1
-                }
-                outbound_flights.append(flight_info)
-        
-        if len(itineraries) > 1:
-            return_flight = itineraries[1]
-            segments = return_flight.get("segments", [])
-            
-            if segments:
-                first_segment = segments[0]
-                last_segment = segments[-1]
-                
-                flight_info = {
-                    "airline": first_segment.get("carrierCode", "Unknown"),
-                    "flight_number": f"{first_segment.get('carrierCode', 'XX')}{first_segment.get('number', '000')}",
-                    "departure_time": first_segment.get("departure", {}).get("at", "")[-8:-3],
-                    "arrival_time": last_segment.get("arrival", {}).get("at", "")[-8:-3],
-                    "price": float(offer.get("price", {}).get("total", "0")),
-                    "duration": return_flight.get("duration", ""),
-                    "stops": len(segments) - 1
-                }
-                return_flights.append(flight_info)
-    
-    result = {
-        "origin": origin,
-        "destination": destination,
-        "departure_date": departure_date,
-        "outbound_flights": outbound_flights,
-        "booking_links": {
-            "expedia": f"https://www.expedia.com/Flights-Search?trip=oneway&leg1=from:{origin.replace(' ', '+')},to:{destination.replace(' ', '+')},departure:{departure_date}",
-            "kayak": f"https://www.kayak.com/flights/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}",
-            "google_flights": f"https://www.google.com/travel/flights?q=Flights%20from%20{origin.replace(' ', '%20')}%20to%20{destination.replace(' ', '%20')}%20on%20{departure_date}",
-            "skyscanner": f"https://www.skyscanner.com/transport/flights/{origin.replace(' ', '-').lower()}/{destination.replace(' ', '-').lower()}/{departure_date.replace('-', '')}",
-            "momondo": f"https://www.momondo.com/flight-search/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}"
-        },
-        "booking_note": "Click on any of the booking links above to compare prices and book your preferred flight directly with the airline or travel agency."
-    }
-    
-    if return_date and return_flights:
-        result["return_date"] = return_date
-        result["return_flights"] = return_flights
-        # Update booking links for round trip
-        result["booking_links"] = {
-            "expedia": f"https://www.expedia.com/Flights-Search?trip=roundtrip&leg1=from:{origin.replace(' ', '+')},to:{destination.replace(' ', '+')},departure:{departure_date}&leg2=from:{destination.replace(' ', '+')},to:{origin.replace(' ', '+')},departure:{return_date}",
-            "kayak": f"https://www.kayak.com/flights/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}/{return_date}",
-            "google_flights": f"https://www.google.com/travel/flights?q=Flights%20from%20{origin.replace(' ', '%20')}%20to%20{destination.replace(' ', '%20')}%20on%20{departure_date}%20returning%20{return_date}",
-            "skyscanner": f"https://www.skyscanner.com/transport/flights/{origin.replace(' ', '-').lower()}/{destination.replace(' ', '-').lower()}/{departure_date.replace('-', '')}/{return_date.replace('-', '')}",
-            "momondo": f"https://www.momondo.com/flight-search/{origin.replace(' ', '-')}-{destination.replace(' ', '-')}/{departure_date}/{return_date}"
-        }
-    
-    return json.dumps(result)
+    # Try real flight search first, fallback to mock
+    real_result = await _real_flight_search(origin_code, destination_code, departure_date, return_date)
+    if real_result:
+        return real_result
+    return await _mock_flight_search(origin, destination, departure_date, return_date)
 
 
 @tool
