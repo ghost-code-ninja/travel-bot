@@ -7,9 +7,8 @@ A conversational AI travel agent built with **LangChain**, **OpenAI GPT-4o-mini*
 ## 🚀 Live Demo
 
 **[https://travelbot-499244696913.asia-southeast1.run.app/](https://travelbot-499244696913.asia-southeast1.run.app/)**
-
+![TravelBot Demo](docs/images/demo.png)
 > **Note:** The demo runs on Google Cloud Run with **scale-to-zero** to stay within the free tier. If no one has used it recently, the first request will cold-start and may take up to **~30 seconds**.
-
 ---
 
 ## ✅ What I Set Out to Achieve

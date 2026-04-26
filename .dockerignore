@@ -62,6 +62,7 @@ chroma_data/
 # Documentation
 *.md
 !README.md
+docs/
 
 # Test files
 tests/
